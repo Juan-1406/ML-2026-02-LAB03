@@ -1,4 +1,4 @@
-name: lab-embeddings-faciales
+name: lab-ensambles-faciales
 channels:
   - conda-forge
 dependencies:

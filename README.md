@@ -1,8 +1,7 @@
-# Laboratorio: embeddings faciales lineales
+# Laboratorio: Ensambles y Validación
+Pipeline académico para comparar **Random Forest**, **AdaBoost** y **Gradient Boosting** con embeddings **PCA**, **LDA** y **Fisherfaces**, sobre **Olivetti** y **LFW**.
 
-Pipeline académico para comparar **PCA**, **LDA** y **Fisherfaces** en el reconocimiento de rostros, sobre **Olivetti** y **LFW**.
-
-La pregunta de trabajo es si una fotografía nueva corresponde a una identidad ya conocida. El píxel no se compara directo: primero se obtiene un embedding lineal y después un clasificador elige la identidad.
+La pregunta de trabajo es si una fotografía nueva corresponde a una identidad ya conocida y cuánto se gana en macro-F1 al explorar más configuraciones de hiperpárametros. Se compara `GridSearchCV` con `RandomizedSearchCV` en calidad predictiva y tiempo de búsqueda.
 
 ## Requisitos
 
@@ -15,7 +14,7 @@ No use `pip install` ni `requirements.txt`. El entorno oficial es `environment.y
 
 ```bash
 conda env create -f environment.yml
-conda activate lab-embeddings-faciales
+conda activate lab-ensambles-faciales
 ```
 
 Para recrearlo:
@@ -35,87 +34,74 @@ cp .env.example .env
 Desde la raíz del repositorio, con el entorno activado:
 
 ```bash
-python main.py olivetti       # PCA, LDA y Fisherfaces; guarda tabla, figuras y modelos
-python main.py lfw            # mismo protocolo sobre LFW (hasta 50 identidades)
+python main.py olivetti       # 18 búsquedas sobre Olivetti
+python main.py lfw            # 18 búsquedas sobre LFW
 python main.py experimentos   # Olivetti y LFW
-streamlit run app.py          # rostros de prueba con PCA o LDA
+streamlit run app.py          # Reconocimiento sobre fotos de prueba
 ```
 
-La primera ejecución descarga Olivetti en `data/cache/`. TRAIN aprende la media, las direcciones y el clasificador. TEST solo pasa por `transform` y `predict`.
+El flujo de ensambles y búsquedas está en desarrollo; los comandos anteriores indican el uso previsto una vez completada la implementación.
+
+La primera ejecucción descarga las bases en `data/cache/`. TRAIN aprende la transformación y el clasificador dentro de cada fold. TEST solo se utiliza para evaluar los pipelines ya ajustados.
 
 Salida esperada al cargar Olivetti: `X (400, 4096)`, train `(300, 4096)`, test `(100, 4096)`.
-En LFW: `X (2773, 2914)` con 50 identidades (mínimo 22 fotos por identidad). La primera ejecución descarga LFW en `data/cache/`.
+En LFW: `X (2773, 2914)` con 50 identidades (mínimo 20 fotos por identidad). La primera ejecución descarga LFW en `data/cache/`.
 
 ## Qué está implementado
 
 | Módulo | Estado | Qué hace |
 | --- | --- | --- |
 | `src/datos/olivetti.py` | Listo | 400 fotos, 40 identidades, 64×64 |
-| `src/datos/division.py` | Listo | Split estratificado, índices disjuntos |
-| `src/embeddings/pca.py` | Listo | PCA ajustado solo con TRAIN; eigenfaces y varianza |
-| `src/embeddings/lda.py` | Listo | LDA con `solver="svd"`; `d ≤ C−1` |
-| `src/clasificadores/` | Listo | SVM lineal, k-NN (k=3) y árbol (`max_depth=8`) |
-| `src/evaluacion/` | Listo | Accuracy, macro-F1, confusión, curva PCA, t-SNE y UMAP |
-| `src/interfaz/` y `app.py` | Listo | Foto de prueba, acierto y probabilidad |
-| `src/embeddings/fisherfaces.py` | Listo | PCA y después LDA, ambos ajustados en TRAIN; exige `d_lda ≤ min(C−1, d_pca)` y `d_pca ≤ N−C` |
-| `src/datos/lfw.py` | Listo | Las 50 identidades con más fotos, entre las que tienen al menos 20 |
-
-Fisherfaces y LFW pasan por el mismo bucle que PCA y LDA: cada embedding se evalúa con SVM, k-NN y árbol. Si una etapa vuelve a quedar pendiente, el programa lanza `EtapaPendienteAlumno` e imprime una pista, sin fallar en silencio.
+| `src/datos/lfw.py` | Listo | Hasta 50 identidades con al menos 20 fotos |
+| `src/datos/division.py` | Por ampliar | Split estratificado, índices disjuntos y tres folds |
+| `src/embeddings/pca.py` | Por adaptar | PCA de 20 componentes |
+| `src/embeddings/lda.py` | Por adaptar | LDA con `solver="svd"`; `d = min(20, C - 1)` |
+| `src/embeddings/fisherfaces.py` | Por adaptar | PCA de 100 componentes seguido de LDA |
+| `src/clasificadores/` | Pendiente | Random Forest, AdaBoost y GradientBoosting |
+| `src/pipeline.py` | Por adaptar | Pipeline de embedding y ensamble; búsqueda con CV | 
+| `src/evaluacion/` | Por ampliar | Accuracy, macro-F1, confusión, tiempos de búsqueda y predicción |
+| `src/interfaz/` y `app.py` | Por adaptar | Foto de prueba de Olivetti o LFW, acierto y probabilidad |
 
 ## Protocolo
 
 - Semilla `42` y `test_size=0.25`, con `stratify=y`.
-- Dimensiones informadas: `d = 10, 20, 30`. LDA queda acotada a `C − 1`. En Fisherfaces, `d` es la dimensión de PCA y la de LDA es `min(d, C − 1)`.
-- Clasificadores fijos, todos con `predict_proba`:
-  - SVM: `kernel=linear`, `C=1.0`, `probability=True`. La clase predicha sale del margen; la probabilidad de la interfaz es el escalado de Platt. scikit-learn 1.9 depreca ese argumento, y la fábrica silencia solo ese aviso: el reemplazo `CalibratedClassifierCV` cambia la identidad elegida.
-  - k-NN: 3 vecinos; la probabilidad es la fracción de votos
-  - Árbol: profundidad máxima 8; la probabilidad es la proporción de la hoja
-- La tabla no elige un ganador con el conjunto de prueba. Muestra las combinaciones para compararlas.
-- t-SNE (`perplexity=30`) y UMAP (`n_neighbors=15`, `min_dist=0.1`, `random_state=42`) se calculan sobre `Z_train` con `d=20`. Un mapa 2D no reemplaza la accuracy.
+- Validación cruzada con `StratifiedKFold(3, shuffle=True, random_state=42)`. Se reutilizan los mismos índices de TRAIN, TEST y folds en cada base.
+- Dimensiones fijas: PCA de 20 componentes (`svd_solver="full"`), LDA de `min(20, C - 1)` componentes y Fisherfaces con PCA de 100 componentes.
+- La búsqueda recibe los píxeles de TRAIN. El `Pipeline` ajusta el embedding y el clasificador dentro de cada fold.
+- `GridSearchCV` evalúa las 12 combinaciones de cada espacio; `RandomizedSearchCV` evalúa 6 del mismo espacio (`n_iter=6`, `random_state=42`).
+- Ambas búsquedas usan `n_jobs=1`, `error_score="raise"`, `return_train_score=True`, macro-F1 y accuracy como métricas y `refit="fi_macro"`.
+- Se elige la configuración por macro-F1 medio de CV y se reajusta con todo TRAIN. Se finalizan las búsquedas antes de evaluar TEST; este no se utiliza para seleccionar hiperparámetros. 
 
-`data/resultados/resultados_modelos.csv` guarda dataset, embedding, `d`, modelo, parámetros, accuracy, macro-F1 y el tiempo de ajuste más predicción del clasificador. Las figuras quedan en `figuras/`. Los modelos, en `data/modelos/`. Esas salidas se regeneran y no se suben a Git.
 
-## Resultados de referencia
+## Ensambles
 
-Accuracy en TEST (semilla 42, `test_size=0.25`). Es una comparación, no una selección de modelo con el conjunto de prueba.
+| Modelo | Espacio de Búsqueda | Parámetros FIjos |
+| --- | --- | --- |
+| Random Forest | `n_estimators`: 100, 200; `max_depth`: 10, 20, None; `min_samples_leaf`: 1,2 | `bootstrap=True`, `max_features="sqrt"`, `random_state=42`, `n_jobs=1` |
+| AdaBoost |  `n_estimators`: 100, 200; `learning_rate`: 0.05, 0.1, 1.0; `estimator__max_depth`: 1, 2 | Árbol de decisión como estimador base; `random_state=42` en ambos |
+| Gradient  | `n_estimators`: 50, 100; `learning_rate`: 0.05, 0.1; `max_depth`: 1, 2, 3 | `loss="log_loss"`, `subsample=1.0`, `random_state=42` |
 
-| Dataset | Embedding | d | SVM | k-NN | Árbol |
-| --- | --- | --- | --- | --- | --- |
-| Olivetti | PCA | 30 | 0.98 | 0.84 | 0.33 |
-| Olivetti | LDA | 30 | 0.96 | 0.97 | 0.31 |
-| Olivetti | Fisherfaces | 30 | 0.96 | 0.95 | 0.29 |
-| LFW | PCA | 30 | 0.49 | 0.27 | 0.22 |
-| LFW | LDA | 30 | 0.24 | 0.27 | 0.11 |
-| LFW | Fisherfaces | 30 | 0.48 | 0.40 | 0.30 |
+Cada embedding se evalúa con los tres ensambles y las dos búsquedas: 18 búsquedas por base, 36 en total. Cada base requiere 486 ajustes de CV y 18 reajustes finales.
 
-En Olivetti los tres embeddings alcanzan valores altos con SVM y k-NN. En LFW, con 50 identidades y fotos sin alinear, el rendimiento cae mucho. LDA sola es la peor allí: con pocas fotos por identidad y 2914 píxeles, la dispersión intra-clase queda mal estimada. Fisherfaces corrige ese problema al comprimir antes con PCA. La tabla completa (d = 10, 20, 30) está en `data/resultados/resultados_modelos.csv`.
+## Resultados
+Se conservarán los `cv_results` completos, matrices de confusión, errores por identidad, índices de las particiones y folds, semillas, versiones de software y características del equipo. Los pipelines entrenados se guardarán en `data/modelos/`, los CSV en `data/resultados/` y las figuras en `figuras/`.
 
 ## Interfaz
 
-`streamlit run app.py` muestra una fotografía del conjunto de prueba de Olivetti. En la barra se elige PCA, LDA o Fisherfaces, el clasificador y `d`. La pantalla indica si la identidad predicha coincide con la real y con qué probabilidad.
+`streamlit run app.py` permitirá elegir Olivetti o LFW, PCA, LDA o Fisherfaces, el ensamble y una fotografía del conjunto de prueba. La pantalla mostrará la foto, la identidad real, la identidad predicha, el acierto o error y las probabilidades por clase. El pipeline se carga ya entrenado, no se reajusta al predecir.
 
 No cargue fotografías personales. Los rostros son datos biométricos.
-
-## Presentación
-
-La presentación de la sesión está en `docs/lab-embeddings-faciales.tex`, con el tema Auriga. Esa carpeta es material docente local: está en `.gitignore` y no se publica en GitHub.
-
-```bash
-cd docs
-pdflatex lab-embeddings-faciales.tex
-pdflatex lab-embeddings-faciales.tex
-```
 
 ## Diseño en breve
 
 `PipelineExperimentos` coordina:
 
 1. `CargadorOlivetti` o `CargadorLFW`.
-2. `DivisorEstratificado`, que deja cada identidad de test también en train.
-3. `FabricaExtractores`: PCA, LDA y Fisherfaces.
-4. `FabricaClasificadores` y `Evaluador` sobre el embedding, nunca sobre los píxeles de test para ajustar.
-5. `Visualizador` para la curva de varianza, las eigenfaces, las confusiones y los mapas.
-6. `ServicioReconocimiento`, que lee el mismo artefacto que guardó el orquestador.
+2. `DivisorEstratificado`, con los mismos índices de partición y CV para todas las búsquedas de una base.
+3. `FabricaExtractores` y `FabricaClasificadores`, que constuyen el pipeline sin ajustar.
+4. `GridSearchCV` y `RandomizedSearchCV`, que seleccionan y reajustan el mejor pipeline según macro-F1.
+5. `Evaluador` y `Visualizador`, que registran las métricas, tiempos y figuras sin volver a ajustar los modelos.
+6. `ServicioReconocimiento`, que lee el pipeline entrenado y clasifica las fotos de prueba.
 
 ## Ética
 
@@ -133,10 +119,9 @@ environment.yml         Entorno conda
 src/pipeline.py         PipelineExperimentos
 src/datos/              Olivetti y LFW
 src/embeddings/         PCA, LDA y Fisherfaces
-src/clasificadores/     SVM, k-NN y árbol
+src/clasificadores/     Ensambles (pendientes)
 src/evaluacion/         Métricas y figuras
 src/interfaz/           Predicción sobre el conjunto de prueba
 data/                   Caché, modelos y CSV (generados)
-figuras/                Curva, eigenfaces, mapas y confusiones
-docs/                   Presentación Beamer (solo copia local)
+figuras/                Comparaciones y confusiones
 ```
