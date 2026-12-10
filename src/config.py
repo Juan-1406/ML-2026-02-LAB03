@@ -23,10 +23,27 @@ DIR_FIGURAS = RAIZ / "figuras"
 _cache = os.getenv("SKLEARN_DATA_HOME", "data/cache").strip() or "data/cache"
 DIR_CACHE = Path(_cache) if Path(_cache).is_absolute() else RAIZ / _cache
 
+# Protocolo del LAB03
 RANDOM_STATE = int(os.getenv("RANDOM_STATE", "42"))
 TEST_SIZE = float(os.getenv("TEST_SIZE", "0.25"))
+CV_FOLDS = 3
 
-# Dimensiones que se informan en la tabla. LDA queda acotada a C - 1.
+PCA_COMPONENTS = 20
+LDA_MAX_COMPONENTS = 20
+FISHER_PCA_COMPONENTS = 100
+
+GRID_CANDIDATES = 12
+RANDOM_SEARCH_ITERATIONS = 6
+N_JOBS = 1
+
+SCORING = {"f1-macro": "f1_macro", "accuracy": "accuracy",}
+
+REFIR_METRIC = "f1_macro"
+
+ENSAMBLES = ("rf", "ada", "gb")
+ESTRATEGIAS_BUSQUEDA = ("grid", "random")
+
+# Configuración LAB02: Mantener porque aun hay modulos que las utilizan
 DIMENSIONES = (10, 20, 30)
 DIMENSION_MAPAS = 20
 
