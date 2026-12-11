@@ -9,7 +9,9 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
-from src.config import CLASIFICADORES, RANDOM_STATE
+from sklearn.ensemble import AdaBoostClassifier, GradientBoostingClassifier, RandomForestClassifier
+
+from src.config import CLASIFICADORES, ENSAMBLES, N_JOBS, RANDOM_STATE
 
 # scikit-learn 1.9 depreca probability=True dentro de fit.
 # El aviso se silencia solo para ese mensaje: predict debe seguir el margen.
@@ -28,17 +30,42 @@ class FabricaClasificadores:
         return CLASIFICADORES
 
     def crear(self, nombre: str) -> ClassifierMixin:
+        #Clasificadores del LAB03
+        
+        if nombre == "rf":
+            return RandomForestClassifier(
+                bootstrap=True, max_features="sqrt",
+                n_jobs=N_JOBS, random_state=RANDOM_STATE
+            )
+            
+        if nombre == "ada":
+            return AdaBoostClassifier(
+                estimator=DecisionTreeClassifier(random_state=RANDOM_STATE),
+                random_state=RANDOM_STATE
+            )
+        
+        if nombre == "gb":
+            return GradientBoostingClassifier(
+                loss="log_loss", subsample=1.0, random_state=RANDOM_STATE
+            )
+        
+        # Clasificadores LAB02: Conservar temporalmente
+        
         if nombre == "svm":
             return SVC(
-                kernel="linear",
-                C=1.0,
-                probability=True,
-                random_state=RANDOM_STATE,
+                kernel="linear", C=1.0,
+                probability=True, random_state=RANDOM_STATE,
             )
+
         if nombre == "knn":
             return KNeighborsClassifier(n_neighbors=3)
+
         if nombre == "arbol":
-            return DecisionTreeClassifier(max_depth=8, random_state=RANDOM_STATE)
+            return DecisionTreeClassifier(
+                max_depth=8,
+                random_state=RANDOM_STATE,
+            )
+        
         raise ValueError(f"Clasificador desconocido: {nombre}")
 
     def parametros(self, nombre: str) -> str:
@@ -70,3 +97,8 @@ class FabricaClasificadores:
         if nombre not in notas:
             raise ValueError(f"Clasificador desconocido: {nombre}")
         return notas[nombre]
+    
+    def para_protocolo(self) -> dict[str, ClassifierMixin]:
+        """Ensambles sin ajustar para el protocolo del LAB03"""
+        
+        return {nombre: self.crear(nombre) for nombre in ENSAMBLES}

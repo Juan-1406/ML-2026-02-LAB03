@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from src.config import DIMENSIONES
 from src.embeddings.base import ExtractorEmbedding
 from src.embeddings.fisherfaces import ExtractorFisherfaces
 from src.embeddings.lda import ExtractorLDA
 from src.embeddings.pca import ExtractorPCA
+
+from sklearn.decomposition import PCA
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.pipeline import Pipeline
+from src.config import DIMENSIONES, FISHER_PCA_COMPONENTS, LDA_MAX_COMPONENTS, PCA_COMPONENTS
 
 
 class FabricaExtractores:
@@ -37,6 +41,20 @@ class FabricaExtractores:
             extractores.append(ExtractorFisherfaces(d_pca=d, d_lda=d_lda))
         return extractores
 
+    def para_protocolo(self, n_clases: int) -> dict:
+        if n_clases < 2:
+            raise ValueError("El protocolo requiere al menos dos identidades.")
+        
+        d_lda = min(LDA_MAX_COMPONENTS, n_clases - 1)
+        return {
+            "pca": PCA(n_components=PCA_COMPONENTS, svd_solver="full"),
+            "lda": LinearDiscriminantAnalysis(n_components=d_lda, solver="svd"),
+            "fisherfaces": Pipeline([
+                ("pca", PCA(n_components=FISHER_PCA_COMPONENTS, svd_solver="svd")),
+                ("lda", LinearDiscriminantAnalysis(n_components=d_lda, solver="svd"))
+            ])
+        }
+    
     @staticmethod
     def dimension_lda(d: int, n_clases: int) -> int:
         """LDA no puede superar C − 1 ni pedir más coordenadas que las de entrada."""
