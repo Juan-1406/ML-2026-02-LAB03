@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold
 
-from src.config import RANDOM_STATE, TEST_SIZE
+from src.config import RANDOM_STATE, TEST_SIZE, CV_FOLDS
 from src.modelos import ConjuntoRostros, Particion
 
 
@@ -42,6 +43,13 @@ class DivisorEstratificado:
             indices_test=idx_test,
         )
 
+    def generar_folds(self, particion: Particion,) -> list[tuple[np.ndarray, np.ndarray]]:
+        """Genera índices relativos a TRAIN para reutilizarlos en
+        las búsquedas de hiperparámetros""" 
+    
+        cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=self.random_state)
+        return list(cv.split(particion.X_train, particion.y_train))
+    
     @staticmethod
     def _verificar(idx_train: np.ndarray, idx_test: np.ndarray, y: np.ndarray) -> None:
         if np.intersect1d(idx_train, idx_test).size:
