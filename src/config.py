@@ -38,7 +38,7 @@ N_JOBS = 1
 
 SCORING = {"f1-macro": "f1_macro", "accuracy": "accuracy",}
 
-REFIR_METRIC = "f1_macro"
+REFIT_METRIC = "f1_macro"
 
 ENSAMBLES = ("rf", "ada", "gb")
 ESTRATEGIAS_BUSQUEDA = ("grid", "random")
