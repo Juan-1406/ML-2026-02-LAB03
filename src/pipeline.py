@@ -1,233 +1,126 @@
-"""Orquestación OOP del laboratorio.
-
-Olivetti y LFW con PCA, LDA y Fisherfaces, tres clasificadores y figuras.
-"""
+"""Orquestación del protocolo experimental del LAB 03."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from dataclasses import dataclass
 
-import joblib
-import pandas as pd
+from sklearn.base import clone
+from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
+from sklearn.pipeline import Pipeline
 
 from src.clasificadores.fabrica import FabricaClasificadores
-from src.config import (
-    DIMENSION_MAPAS,
-    DIMENSIONES,
-    DIR_RESULTADOS,
-    RANDOM_STATE,
-    TEST_SIZE,
-    asegurar_directorios,
-    ruta_modelo,
-)
+from src.config import ESTRATEGIAS_BUSQUEDA, LDA_MAX_COMPONENTS, PCA_COMPONENTS
 from src.datos.division import DivisorEstratificado
 from src.datos.lfw import CargadorLFW
 from src.datos.olivetti import CargadorOlivetti
-from src.embeddings.base import ExtractorEmbedding
 from src.embeddings.fabrica import FabricaExtractores
-from src.embeddings.pca import ExtractorPCA
 from src.evaluacion.metricas import Evaluador
-from src.evaluacion.visualizacion import Visualizador
-from src.excepciones import EtapaPendienteAlumno
 from src.modelos import ConjuntoRostros, Particion, ResultadoExperimento
+from src.optimizacion import OptimizadorHiperparametros
+
+
+@dataclass
+class BusquedaEntrenada:
+    embedding: str
+    algoritmo: str
+    estrategia: str
+    d: int
+    busqueda: GridSearchCV | RandomizedSearchCV
+    segundos: float
 
 
 class PipelineExperimentos:
-    """Coordina la carga, el split, los embeddings y la evidencia en TEST."""
+    """Realiza todas las búsquedas de una base antes de consultar TEST."""
 
-    def __init__(
-        self,
+    def __init__(self,
         divisor: DivisorEstratificado | None = None,
         fabrica_extractores: FabricaExtractores | None = None,
         fabrica_clasificadores: FabricaClasificadores | None = None,
-        evaluador: Evaluador | None = None,
-        visualizador: Visualizador | None = None,
+        evaluador: Evaluador | None = None
     ) -> None:
         self.divisor = divisor or DivisorEstratificado()
         self.fabrica_extractores = fabrica_extractores or FabricaExtractores()
         self.fabrica_clasificadores = fabrica_clasificadores or FabricaClasificadores()
         self.evaluador = evaluador or Evaluador()
-        self.visualizador = visualizador or Visualizador()
 
     def ejecutar_olivetti(self) -> list[ResultadoExperimento]:
-        print("== Experimento: Olivetti ==")
         return self._ejecutar(CargadorOlivetti().cargar())
 
     def ejecutar_lfw(self) -> list[ResultadoExperimento]:
-        print("== Experimento: LFW ==")
-        try:
-            conjunto = CargadorLFW().cargar()
-        except EtapaPendienteAlumno as exc:
-            print(exc)
-            return []
-        return self._ejecutar(conjunto)
+        return self._ejecutar(CargadorLFW().cargar())
 
-    def ejecutar_experimentos(self) -> None:
-        self.ejecutar_olivetti()
-        self.ejecutar_lfw()
+    def ejecutar_experimentos(self) -> list[ResultadoExperimento]:
+        return self.ejecutar_olivetti() + self.ejecutar_lfw()
 
     def _ejecutar(self, conjunto: ConjuntoRostros) -> list[ResultadoExperimento]:
-        asegurar_directorios()
+        
         particion = self.divisor.dividir(conjunto)
-        print(
-            f"X {tuple(conjunto.X.shape)}  "
-            f"train {tuple(particion.X_train.shape)}  "
-            f"test {tuple(particion.X_test.shape)}  "
-            f"identidades {conjunto.n_clases}"
-        )
-        resultados: list[ResultadoExperimento] = []
-        proyecciones_mapa: dict[tuple[str, int], tuple] = {}
-        fisher_omitido = False
+        folds = self.divisor.generar_folds(particion)
+        
+        print(f"== {conjunto.nombre}: "
+              f"TRAIN = {len(particion.y_train)}, "
+              f"TEST = {len(particion.y_test)}, "
+              f"C={conjunto.n_clases} ==", flush=True)
 
-        for extractor in self.fabrica_extractores.para_experimento(conjunto.n_clases):
-            if fisher_omitido and extractor.nombre == "fisherfaces":
-                continue
-            try:
-                Z_train, Z_test = self._proyectar(extractor, particion)
-            except EtapaPendienteAlumno as exc:
-                print(exc)
-                if extractor.nombre == "fisherfaces":
-                    fisher_omitido = True
-                continue
+        ganadores = self._entrenar(conjunto, particion, folds)
+        return self._evaluar(conjunto, particion, ganadores)
 
-            if extractor.dimension == DIMENSION_MAPAS and extractor.nombre in {"pca", "lda"}:
-                proyecciones_mapa[(extractor.nombre, extractor.dimension)] = (
-                    Z_train,
-                    particion.y_train,
-                )
-            resultados.extend(
-                self._evaluar_clasificadores(conjunto, extractor, particion, Z_train, Z_test)
-            )
+    def _entrenar(self, conjunto, particion, folds) -> list[BusquedaEntrenada]:
+        
+        optimizador = OptimizadorHiperparametros(folds)
+        representaciones = self.fabrica_extractores.para_protocolo(conjunto.n_clases)
+        clasificadores = self.fabrica_clasificadores.para_protocolo()
+        total = len(representaciones) * len(clasificadores) * len(ESTRATEGIAS_BUSQUEDA)
+        ganadores = []
+        
+        for rep, embedding in representaciones.items():
+            d = PCA_COMPONENTS if rep == "pca" else min(LDA_MAX_COMPONENTS, conjunto.n_clases - 1)
+            for alg, clasificador in clasificadores.items():
+                pipe = Pipeline([
+                    ("embedding", clone(embedding)),
+                    ("clasificador", clone(clasificador)),
+                ])
+                
+                for estrategia in ESTRATEGIAS_BUSQUEDA:
+                    print(f"[{len(ganadores)+1}/{total}] {rep} + {alg} + {estrategia}", flush=True)
+                    
+                    bus, segundos = optimizador.ejecutar(pipe, alg, estrategia, particion.X_train, particion.y_train)
+                    ganador = BusquedaEntrenada(rep, alg, estrategia, d, bus, segundos)
+                    ganadores.append(ganador)
+                    print(f"  F1 CV={bus.best_score_:.4f} ({segundos:.2f} s)", flush=True)
+                    
+        return ganadores
 
-        self._figuras_pca(conjunto, particion)
-        self._mapas(conjunto.nombre, proyecciones_mapa)
-        self._guardar_csv(resultados, conjunto.nombre)
-        self._imprimir(resultados)
-        return resultados
-
-    def _proyectar(
-        self,
-        extractor: ExtractorEmbedding,
-        particion: Particion,
-    ) -> tuple:
-        extractor.fit(particion.X_train, particion.y_train)
-        Z_train = extractor.transform(particion.X_train)
-        Z_test = extractor.transform(particion.X_test)
-        return Z_train, Z_test
-
-    def _evaluar_clasificadores(
-        self,
-        conjunto: ConjuntoRostros,
-        extractor: ExtractorEmbedding,
-        particion: Particion,
-        Z_train,
-        Z_test,
-    ) -> list[ResultadoExperimento]:
-        filas: list[ResultadoExperimento] = []
-        for nombre in self.fabrica_clasificadores.disponibles():
-            modelo = self.fabrica_clasificadores.crear(nombre)
-            medicion = self.evaluador.evaluar(
-                modelo,
-                Z_train,
-                particion.y_train,
-                Z_test,
-                particion.y_test,
-            )
+    def _evaluar(self, conjunto: ConjuntoRostros, particion: Particion,
+                 ganadores: list[BusquedaEntrenada]) -> list[ResultadoExperimento]:
+        
+        resultados = []
+        print("== Evaluación final en TEST ==", flush=True)
+        
+        for ganador in ganadores:
+            bus = ganador.busqueda
+            medicion = self.evaluador.evaluar(bus.best_estimator_, particion.X_test, particion.y_test)
+            i = bus.best_index_
+            
             fila = ResultadoExperimento(
                 dataset=conjunto.nombre,
-                embedding=extractor.nombre,
-                d=extractor.dimension,
-                modelo=nombre,
-                parametros=self.fabrica_clasificadores.parametros(nombre),
-                accuracy=medicion.accuracy,
-                macro_f1=medicion.macro_f1,
-                tiempo_s=medicion.tiempo_s,
+                embedding=ganador.embedding,
+                algoritmo=ganador.algoritmo,
+                busqueda=ganador.estrategia,
+                d=ganador.d,
+                mejores_parametros=bus.best_params_,
+                n_candidatos=len(bus.cv_results_["params"]),
+                f1_cv=float(bus.best_score_),
+                de_cv=float(bus.cv_results_["std_test_f1_macro"][i]),
+                accuracy_cv=float(bus.cv_results_["mean_test_accuracy"][i]),
+                accuracy_test=medicion.accuracy,
+                f1_test=medicion.macro_f1,
+                tiempo_busqueda_s=ganador.segundos,
+                tiempo_prediccion_s=medicion.tiempo_prediccion_s,
             )
-            filas.append(fila)
-            self._guardar_modelo(conjunto, extractor, nombre, modelo)
-            ruta = self.visualizador.confusion(
-                medicion.matriz,
-                conjunto.nombre,
-                extractor.nombre,
-                nombre,
-                extractor.dimension,
-            )
-            print(
-                f"  {extractor.nombre:12} d={extractor.dimension:<3} {nombre:6} "
-                f"acc={fila.accuracy:.3f}  macro-F1={fila.macro_f1:.3f}  "
-                f"{fila.tiempo_s:.2f}s  -> {ruta.name}"
-            )
-        return filas
-
-    def _guardar_modelo(self, conjunto, extractor, nombre: str, modelo) -> Path:
-        ruta = ruta_modelo(conjunto.nombre, extractor.nombre, nombre, extractor.dimension)
-        joblib.dump(
-            {
-                "extractor": extractor,
-                "clasificador": modelo,
-                "dataset": conjunto.nombre,
-                "embedding": extractor.nombre,
-                "modelo": nombre,
-                "d": extractor.dimension,
-                "random_state": RANDOM_STATE,
-                "test_size": TEST_SIZE,
-                "nombres": conjunto.nombres_identidades,
-                "alto": conjunto.alto,
-                "ancho": conjunto.ancho,
-            },
-            ruta,
-        )
-        return ruta
-
-    def _figuras_pca(self, conjunto: ConjuntoRostros, particion: Particion) -> None:
-        if conjunto.n_clases < 2:
-            return
-        d_ref = min(max(DIMENSIONES), particion.X_train.shape[0] - 1, particion.X_train.shape[1])
-        referencia = ExtractorPCA(n_components=d_ref)
-        referencia.fit(particion.X_train)
-        self.visualizador.curva_pca(particion.X_train, conjunto.nombre)
-        self.visualizador.eigenfaces(
-            referencia.rostro_medio(conjunto.alto, conjunto.ancho),
-            referencia.componentes_imagen(conjunto.alto, conjunto.ancho),
-            conjunto.nombre,
-        )
-
-    def _mapas(self, dataset: str, proyecciones: dict) -> None:
-        for (embedding, d), (Z_train, y_train) in proyecciones.items():
-            for metodo in ("tsne", "umap"):
-                ruta = self.visualizador.mapa(Z_train, y_train, metodo, dataset, embedding, d)
-                print(f"  mapa {ruta.name}")
-
-    def _guardar_csv(self, filas: list[ResultadoExperimento], dataset: str) -> Path:
-        columnas = [
-            "dataset",
-            "embedding",
-            "d",
-            "modelo",
-            "parametros",
-            "accuracy",
-            "macro_f1",
-            "tiempo_s",
-        ]
-        nuevo = pd.DataFrame([fila.__dict__ for fila in filas], columns=columnas)
-        if not nuevo.empty:
-            nuevo["accuracy"] = nuevo["accuracy"].round(6)
-            nuevo["macro_f1"] = nuevo["macro_f1"].round(6)
-            nuevo["tiempo_s"] = nuevo["tiempo_s"].round(4)
-        ruta = DIR_RESULTADOS / "resultados_modelos.csv"
-        if ruta.exists():
-            previo = pd.read_csv(ruta)
-            previo = previo[previo["dataset"] != dataset]
-            nuevo = pd.concat([previo, nuevo], ignore_index=True)
-        nuevo.to_csv(ruta, index=False)
-        print(f"Tabla guardada en {ruta}")
-        return ruta
-
-    @staticmethod
-    def _imprimir(filas: list[ResultadoExperimento]) -> None:
-        if not filas:
-            print("Sin filas nuevas en la tabla.")
-            return
-        tabla = pd.DataFrame([fila.__dict__ for fila in filas])
-        with pd.option_context("display.max_colwidth", 48, "display.width", 120):
-            print(tabla.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
+            
+            resultados.append(fila)
+            
+            print(f"  {fila.embedding} + {fila.algoritmo} + {fila.busqueda}: "
+                  f"F1 TEST={fila.f1_test:.4f}, accuracy={fila.accuracy_test:.4f}", flush=True)
+        return resultados

@@ -21,14 +21,8 @@ from src.pipeline import PipelineExperimentos  # noqa: E402
 
 
 def construir_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Experimentos de embeddings faciales lineales (LAB02).",
-    )
-    parser.add_argument(
-        "etapa",
-        choices=["olivetti", "lfw", "experimentos"],
-        help="Conjunto a evaluar. 'experimentos' corre Olivetti e intenta LFW.",
-    )
+    parser = argparse.ArgumentParser(description="Ensambles y optimización de hiperparámetros (LAB03).")
+    parser.add_argument("etapa", choices=["olivetti", "lfw", "experimentos"], help="Conjunto a evaluar. 'experimentos' ejecuta Olivetti y LFW.")
     return parser
 
 

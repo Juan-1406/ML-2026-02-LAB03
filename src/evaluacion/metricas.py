@@ -1,41 +1,35 @@
-"""Accuracy, macro-F1, matriz de confusión y tiempo de ajuste."""
+"""Evaluación final de pipeline ya ajustados (nunca entrena)."""
 
 from __future__ import annotations
 
-import time
+from time import perf_counter
 
 import numpy as np
-from sklearn.base import ClassifierMixin
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
-
+from sklearn.pipeline import Pipeline
+from sklearn.utils.validation import check_is_fitted
 from src.modelos import ResultadoClasificacion
 
 
 class Evaluador:
-    """Ajusta el clasificador en Z_train y mide solo sobre Z_test."""
-
-    def evaluar(
-        self,
-        modelo: ClassifierMixin,
-        Z_train: np.ndarray,
-        y_train: np.ndarray,
-        Z_test: np.ndarray,
-        y_test: np.ndarray,
-    ) -> ResultadoClasificacion:
-        etiquetas = np.unique(y_train)
-        inicio = time.perf_counter()
-        modelo.fit(Z_train, y_train)
-        predicciones = np.asarray(modelo.predict(Z_test))
-        tiempo_s = time.perf_counter() - inicio
-        if predicciones.shape != (y_test.shape[0],):
-            raise ValueError(
-                f"Se esperaban {y_test.shape[0]} predicciones y llegaron {predicciones.shape}."
-            )
-        matriz = confusion_matrix(y_test, predicciones, labels=etiquetas)
+    
+    def evaluar(self, pipeline: Pipeline, X_test: np.ndarray, y_test: np.ndarray) -> ResultadoClasificacion:
+        
+        check_is_fitted(pipeline)
+        etiquetas = np.asarray(pipeline.classes_)
+        
+        inicio = perf_counter()
+        predicciones = np.asarray(pipeline.predict(X_test))
+        segundos = perf_counter() - inicio
+        
+        if predicciones.shape != y_test.shape:
+            raise ValueError("Las predicciones no coinciden con las etiquetas TEST.")
+        
         return ResultadoClasificacion(
             accuracy=float(accuracy_score(y_test, predicciones)),
-            macro_f1=float(f1_score(y_test, predicciones, average="macro", zero_division=0)),
-            tiempo_s=float(tiempo_s),
+            macro_f1=float(f1_score(y_test, predicciones, labels=etiquetas, average="macro", zero_division=0)),
+            tiempo_prediccion_s=segundos,
             predicciones=predicciones,
-            matriz=matriz,
+            matriz=confusion_matriz(y_test, predicciones, labels=etiquetas),
+            etiquetas=etiquetas
         )

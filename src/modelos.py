@@ -40,27 +40,34 @@ class Particion:
 
 @dataclass
 class ResultadoExperimento:
-    """Una fila de la tabla de combinaciones."""
+    """Una fila por dataset, embedding, ensamble y búsqueda."""
 
     dataset: str
     embedding: str
+    algoritmo: str
+    busqueda: str
     d: int
-    modelo: str
-    parametros: str
-    accuracy: float
-    macro_f1: float
-    tiempo_s: float
+    mejores_parametros: dict
+    n_candidatos: int
+    f1_cv: float
+    de_cv: float
+    accuracy_cv: float
+    accuracy_test: float
+    f1_test: float
+    tiempo_busqueda_s: float
+    tiempo_prediccion_s: float
 
 
 @dataclass
 class ResultadoClasificacion:
-    """Métricas de un clasificador ya ajustado sobre el embedding de TRAIN."""
+    """Métricas de TEST de un pipeline previamente ajustado."""
 
     accuracy: float
     macro_f1: float
-    tiempo_s: float
+    tiempo_prediccion_s: float
     predicciones: np.ndarray
     matriz: np.ndarray
+    etiquetas: np.ndarray
 
 
 @dataclass
