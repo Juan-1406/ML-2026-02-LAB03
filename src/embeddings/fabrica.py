@@ -1,61 +1,57 @@
-"""Construcción de PCA, LDA y Fisherfaces para el mismo protocolo."""
+"""Representaciones PCA, LDA y Fisherfaces con dimensión fija (slide 34).
+
+Se entregan sin ajustar: el ``Pipeline`` las vuelve a aprender en cada fold.
+"""
 
 from __future__ import annotations
 
-from src.embeddings.base import ExtractorEmbedding
-from src.embeddings.fisherfaces import ExtractorFisherfaces
-from src.embeddings.lda import ExtractorLDA
-from src.embeddings.pca import ExtractorPCA
-
+from sklearn.base import TransformerMixin
 from sklearn.decomposition import PCA
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.pipeline import Pipeline
-from src.config import DIMENSIONES, FISHER_PCA_COMPONENTS, LDA_MAX_COMPONENTS, PCA_COMPONENTS
+
+from src.config import FISHER_PCA_COMPONENTS, LDA_MAX_COMPONENTS, PCA_COMPONENTS
 
 
 class FabricaExtractores:
-    """Crea un extractor por nombre o la lista completa del experimento."""
+    """Crea las tres representaciones del protocolo para una base con C identidades."""
 
-    def crear(self, nombre: str, d: int, n_clases: int) -> ExtractorEmbedding:
-        if nombre == "pca":
-            return ExtractorPCA(n_components=d)
-        if nombre == "lda":
-            return ExtractorLDA(n_components=self.dimension_lda(d, n_clases))
-        if nombre == "fisherfaces":
-            return ExtractorFisherfaces(
-                d_pca=d,
-                d_lda=self.dimension_lda(d, n_clases),
-            )
-        raise ValueError(f"Embedding desconocido: {nombre}")
+    def __init__(
+        self,
+        pca_components: int = PCA_COMPONENTS,
+        lda_max_components: int = LDA_MAX_COMPONENTS,
+        fisher_pca_components: int = FISHER_PCA_COMPONENTS,
+    ) -> None:
+        self.pca_components = pca_components
+        self.lda_max_components = lda_max_components
+        self.fisher_pca_components = fisher_pca_components
 
-    def para_experimento(self, n_clases: int) -> list[ExtractorEmbedding]:
-        """PCA y LDA en d = 10, 20, 30, más Fisherfaces."""
-        extractores: list[ExtractorEmbedding] = []
-        lda_vistos: set[int] = set()
-        for d in DIMENSIONES:
-            extractores.append(ExtractorPCA(n_components=d))
-            d_lda = self.dimension_lda(d, n_clases)
-            if d_lda not in lda_vistos:
-                lda_vistos.add(d_lda)
-                extractores.append(ExtractorLDA(n_components=d_lda))
-            extractores.append(ExtractorFisherfaces(d_pca=d, d_lda=d_lda))
-        return extractores
-
-    def para_protocolo(self, n_clases: int) -> dict:
+    def dimension_lda(self, n_clases: int) -> int:
+        """LDA entrega a lo sumo C − 1 coordenadas."""
         if n_clases < 2:
             raise ValueError("El protocolo requiere al menos dos identidades.")
-        
-        d_lda = min(LDA_MAX_COMPONENTS, n_clases - 1)
-        return {
-            "pca": PCA(n_components=PCA_COMPONENTS, svd_solver="full"),
-            "lda": LinearDiscriminantAnalysis(n_components=d_lda, solver="svd"),
-            "fisherfaces": Pipeline([
-                ("pca", PCA(n_components=FISHER_PCA_COMPONENTS, svd_solver="svd")),
-                ("lda", LinearDiscriminantAnalysis(n_components=d_lda, solver="svd"))
+        return min(self.lda_max_components, n_clases - 1)
+
+    def dimension(self, nombre: str, n_clases: int) -> int:
+        """Dimensión del embedding que recibe el ensamble."""
+        if nombre == "pca":
+            return self.pca_components
+        if nombre in ("lda", "fisherfaces"):
+            return self.dimension_lda(n_clases)
+        raise ValueError(f"Embedding desconocido: {nombre}")
+
+    def crear(self, nombre: str, n_clases: int) -> TransformerMixin:
+        d_lda = self.dimension_lda(n_clases)
+        if nombre == "pca":
+            return PCA(n_components=self.pca_components, svd_solver="full")
+        if nombre == "lda":
+            return LinearDiscriminantAnalysis(n_components=d_lda, solver="svd")
+        if nombre == "fisherfaces":
+            return Pipeline([
+                ("pca", PCA(n_components=self.fisher_pca_components, svd_solver="full")),
+                ("lda", LinearDiscriminantAnalysis(n_components=d_lda, solver="svd")),
             ])
-        }
-    
-    @staticmethod
-    def dimension_lda(d: int, n_clases: int) -> int:
-        """LDA no puede superar C − 1 ni pedir más coordenadas que las de entrada."""
-        return max(1, min(d, n_clases - 1))
+        raise ValueError(f"Embedding desconocido: {nombre}")
+
+    def para_protocolo(self, n_clases: int) -> dict[str, TransformerMixin]:
+        return {nombre: self.crear(nombre, n_clases) for nombre in ("pca", "lda", "fisherfaces")}

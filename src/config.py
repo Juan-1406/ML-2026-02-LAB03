@@ -28,36 +28,33 @@ RANDOM_STATE = int(os.getenv("RANDOM_STATE", "42"))
 TEST_SIZE = float(os.getenv("TEST_SIZE", "0.25"))
 CV_FOLDS = 3
 
+# LFW: como en el LAB02
+LFW_MIN_FOTOS = 20
+LFW_MAX_IDENTIDADES = 50
+LFW_RESIZE = 0.5
+
+# Representaciones con dimensión fija
 PCA_COMPONENTS = 20
 LDA_MAX_COMPONENTS = 20
 FISHER_PCA_COMPONENTS = 100
 
+# Búsqueda de hiperparámetros
 GRID_CANDIDATES = 12
 RANDOM_SEARCH_ITERATIONS = 6
 N_JOBS = 1
 
-SCORING = {"f1-macro": "f1_macro", "accuracy": "accuracy",}
-
+SCORING = {"f1_macro": "f1_macro", "accuracy": "accuracy"}
 REFIT_METRIC = "f1_macro"
 
+DATASETS = ("olivetti", "lfw")
+EMBEDDINGS = ("pca", "lda", "fisherfaces")
 ENSAMBLES = ("rf", "ada", "gb")
 ESTRATEGIAS_BUSQUEDA = ("grid", "random")
 
-# Configuración LAB02: Mantener porque aun hay modulos que las utilizan
-DIMENSIONES = (10, 20, 30)
-DIMENSION_MAPAS = 20
-
-TSNE_PERPLEXITY = 30
-UMAP_N_NEIGHBORS = 15
-UMAP_MIN_DIST = 0.1
-
-CLASIFICADORES = ("svm", "knn", "arbol")
-EMBEDDINGS = ("pca", "lda", "fisherfaces")
-
-
-def ruta_modelo(dataset: str, embedding: str, modelo: str, d: int) -> Path:
-    """Artefacto joblib de una combinación ya ajustada en TRAIN."""
-    return DIR_MODELOS / f"{dataset}_{embedding}_{modelo}_d{d}.joblib"
+NOMBRES_EMBEDDINGS = {"pca": "PCA", "lda": "LDA", "fisherfaces": "Fisherfaces"}
+NOMBRES_ENSAMBLES = {"rf": "Random Forest", "ada": "AdaBoost", "gb": "Gradient Boosting"}
+NOMBRES_ESTRATEGIAS = {"grid": "GridSearchCV", "random": "RandomizedSearchCV"}
+NOMBRES_DATASETS = {"olivetti": "Olivetti", "lfw": "LFW"}
 
 
 def asegurar_directorios() -> None:

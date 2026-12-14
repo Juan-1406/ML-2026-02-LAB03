@@ -1,118 +1,129 @@
-"""Reconocimiento sobre fotografías que no entraron al entrenamiento."""
+"""Reconocimiento sobre fotografías de TEST con pipelines ya entrenados por ``main.py``.
+
+El servicio nunca ajusta modelos: solo carga el ``.joblib`` y aplica
+``predict_proba``. Las fotografías de prueba salen de los índices TEST
+guardados en ``particion.json``, los mismos que se usaron para evaluar.
+"""
 
 from __future__ import annotations
 
-import joblib
+from typing import Callable
+
 import numpy as np
+import pandas as pd
 
 from src.clasificadores.fabrica import FabricaClasificadores
-from src.config import DIMENSIONES, RANDOM_STATE, TEST_SIZE, asegurar_directorios, ruta_modelo
-from src.datos.division import DivisorEstratificado
+from src.config import DATASETS, EMBEDDINGS, ENSAMBLES, ESTRATEGIAS_BUSQUEDA
+from src.datos.base import CargadorRostros
+from src.datos.lfw import CargadorLFW
 from src.datos.olivetti import CargadorOlivetti
-from src.embeddings.fabrica import FabricaExtractores
-from src.modelos import ConjuntoRostros, Particion, Prediccion
+from src.evaluacion.persistencia import AlmacenResultados
+from src.modelos import ConjuntoRostros, Prediccion
+
+
+class ModeloNoEntrenado(FileNotFoundError):
+    """El pipeline pedido no existe: hay que ejecutar ``python main.py`` primero."""
+
+
+CARGADORES: dict[str, Callable[[], CargadorRostros]] = {
+    "olivetti": CargadorOlivetti,
+    "lfw": CargadorLFW,
+}
 
 
 class ServicioReconocimiento:
-    """Usa el mismo split y los mismos artefactos que ``main.py``."""
 
-    def __init__(self) -> None:
-        asegurar_directorios()
-        self.conjunto: ConjuntoRostros = CargadorOlivetti().cargar()
-        self.particion: Particion = DivisorEstratificado().dividir(self.conjunto)
-        self.fabrica_extractores = FabricaExtractores()
-        self.fabrica_clasificadores = FabricaClasificadores()
-        self._memoria: dict[tuple, dict] = {}
+    def __init__(self, almacen: AlmacenResultados | None = None,
+                 cargadores: dict[str, Callable[[], CargadorRostros]] | None = None) -> None:
+        self.almacen = almacen or AlmacenResultados()
+        self.cargadores = cargadores or CARGADORES
+        self._datos: dict[str, tuple[ConjuntoRostros, np.ndarray]] = {}
+        self._modelos: dict[tuple, dict] = {}
 
-    @property
-    def dimensiones(self) -> tuple[int, ...]:
-        return DIMENSIONES
+    # ---------- qué hay disponible ----------
+    def bases_disponibles(self) -> list[str]:
+        return [d for d in DATASETS if d in self.cargadores and self.almacen.ruta_particion(d).exists()]
 
-    def etiquetas_prueba(self) -> list[str]:
-        etiquetas = []
-        for i, identidad in enumerate(self.particion.y_test):
-            nombre = self._nombre(int(identidad))
-            etiquetas.append(f"Prueba {i} · {nombre}")
-        return etiquetas
+    def modelos_disponibles(self, dataset: str) -> list[tuple[str, str, str]]:
+        return [(e, a, b) for e in EMBEDDINGS for a in ENSAMBLES for b in ESTRATEGIAS_BUSQUEDA
+                if self.almacen.ruta_modelo(dataset, e, a, b).exists()]
 
-    def imagen_prueba(self, indice: int) -> np.ndarray:
-        self._exigir_indice(indice)
-        return self.particion.images_test[indice]
+    def resumen(self, dataset: str) -> pd.DataFrame | None:
+        return self.almacen.leer_resumen(dataset)
 
-    def predecir(self, indice: int, embedding: str, clasificador: str, d: int) -> Prediccion:
-        self._exigir_indice(indice)
-        bundle = self._obtener_bundle(embedding, clasificador, d)
-        x = self.particion.X_test[indice : indice + 1]
-        Z = bundle["extractor"].transform(x)
-        modelo = bundle["clasificador"]
-        probabilidad = np.asarray(modelo.predict_proba(Z)[0], dtype=float)
-        clases = np.asarray(modelo.classes_)
-        ganador = int(np.argmax(probabilidad))
-        predicha = int(clases[ganador])
-        real = int(self.particion.y_test[indice])
-        orden = np.argsort(probabilidad)[::-1][:5]
-        top = [
-            (self._nombre(int(clases[i])), float(probabilidad[i]))
-            for i in orden
-        ]
+    def metricas(self, dataset: str, embedding: str, algoritmo: str, estrategia: str) -> dict | None:
+        tabla = self.resumen(dataset)
+        if tabla is None:
+            return None
+        fila = tabla[(tabla["embedding"] == embedding) & (tabla["algoritmo"] == algoritmo)
+                     & (tabla["busqueda"] == estrategia)]
+        return None if fila.empty else fila.iloc[0].to_dict()
+
+    # ---------- fotografías de TEST ----------
+    def n_prueba(self, dataset: str) -> int:
+        return len(self._cargar_datos(dataset)[1])
+
+    def etiquetas_prueba(self, dataset: str) -> list[str]:
+        conjunto, indices = self._cargar_datos(dataset)
+        return [f"Prueba {i} · {conjunto.nombres_identidades[int(conjunto.y[j])]}"
+                for i, j in enumerate(indices)]
+
+    def imagen_prueba(self, dataset: str, indice: int) -> np.ndarray:
+        conjunto, indices = self._cargar_datos(dataset)
+        return conjunto.images[indices[self._exigir_indice(indice, len(indices))]]
+
+    # ---------- predicción ----------
+    def predecir(self, dataset: str, embedding: str, algoritmo: str, estrategia: str,
+                 indice: int) -> Prediccion:
+        conjunto, indices = self._cargar_datos(dataset)
+        fila = indices[self._exigir_indice(indice, len(indices))]
+        pipeline = self.cargar_modelo(dataset, embedding, algoritmo, estrategia)["pipeline"]
+
+        x = conjunto.X[fila: fila + 1]
+        probabilidad = np.asarray(pipeline.predict_proba(x)[0], dtype=float)
+        clases = np.asarray(pipeline.classes_)
+        predicha = int(pipeline.predict(x)[0])
+        real = int(conjunto.y[fila])
+        orden = np.argsort(-probabilidad, kind="stable")
+        nombres = conjunto.nombres_identidades
         return Prediccion(
             indice=indice,
             identidad_real=real,
             identidad_predicha=predicha,
-            nombre_real=self._nombre(real),
-            nombre_predicho=self._nombre(predicha),
-            probabilidad=float(probabilidad[ganador]),
+            nombre_real=nombres[real],
+            nombre_predicho=nombres[predicha],
+            probabilidad=float(probabilidad[np.flatnonzero(clases == predicha)[0]]),
             acierto=predicha == real,
-            top=top,
-            nota_probabilidad=self.fabrica_clasificadores.nota_probabilidad(clasificador),
+            probabilidades=[(nombres[int(clases[i])], float(probabilidad[i])) for i in orden],
+            nota_probabilidad=FabricaClasificadores.nota_probabilidad(algoritmo),
         )
 
-    def _obtener_bundle(self, embedding: str, clasificador: str, d: int) -> dict:
-        clave = (embedding, clasificador, d, RANDOM_STATE, TEST_SIZE)
-        if clave in self._memoria:
-            return self._memoria[clave]
-        ruta = ruta_modelo(self.conjunto.nombre, embedding, clasificador, d)
-        if ruta.exists():
-            bundle = joblib.load(ruta)
-            if (
-                bundle.get("random_state") == RANDOM_STATE
-                and bundle.get("test_size") == TEST_SIZE
-            ):
-                self._memoria[clave] = bundle
-                return bundle
-        bundle = self._entrenar(embedding, clasificador, d)
-        self._memoria[clave] = bundle
-        return bundle
+    def cargar_modelo(self, dataset: str, embedding: str, algoritmo: str, estrategia: str) -> dict:
+        clave = (dataset, embedding, algoritmo, estrategia)
+        if clave not in self._modelos:
+            ruta = self.almacen.ruta_modelo(*clave)
+            if not ruta.exists():
+                raise ModeloNoEntrenado(
+                    f"No existe {ruta}. Ejecute `python main.py {dataset}` para entrenarlo."
+                )
+            self._modelos[clave] = self.almacen.cargar_modelo(*clave)
+        return self._modelos[clave]
 
-    def _entrenar(self, embedding: str, clasificador: str, d: int) -> dict:
-        extractor = self.fabrica_extractores.crear(embedding, d, self.conjunto.n_clases)
-        extractor.fit(self.particion.X_train, self.particion.y_train)
-        Z_train = extractor.transform(self.particion.X_train)
-        modelo = self.fabrica_clasificadores.crear(clasificador)
-        modelo.fit(Z_train, self.particion.y_train)
-        bundle = {
-            "extractor": extractor,
-            "clasificador": modelo,
-            "dataset": self.conjunto.nombre,
-            "embedding": embedding,
-            "modelo": clasificador,
-            "d": extractor.dimension,
-            "random_state": RANDOM_STATE,
-            "test_size": TEST_SIZE,
-            "nombres": self.conjunto.nombres_identidades,
-            "alto": self.conjunto.alto,
-            "ancho": self.conjunto.ancho,
-        }
-        joblib.dump(bundle, ruta_modelo(self.conjunto.nombre, embedding, clasificador, extractor.dimension))
-        return bundle
+    # ---------- utilidades ----------
+    def _cargar_datos(self, dataset: str) -> tuple[ConjuntoRostros, np.ndarray]:
+        if dataset not in self._datos:
+            if not self.almacen.ruta_particion(dataset).exists():
+                raise ModeloNoEntrenado(f"No hay partición guardada para {dataset}. "
+                                        f"Ejecute `python main.py {dataset}`.")
+            particion = self.almacen.leer_particion(dataset)
+            conjunto = self.cargadores[dataset]().cargar()
+            if conjunto.X.shape[0] != particion["n_imagenes"] or conjunto.n_clases != particion["n_clases"]:
+                raise ValueError(f"La base {dataset} no coincide con la usada en el experimento.")
+            self._datos[dataset] = (conjunto, np.asarray(particion["indices_test"], dtype=int))
+        return self._datos[dataset]
 
-    def _nombre(self, identidad: int) -> str:
-        nombres = self.conjunto.nombres_identidades
-        if 0 <= identidad < len(nombres):
-            return nombres[identidad]
-        return f"Identidad {identidad}"
-
-    def _exigir_indice(self, indice: int) -> None:
-        n = self.particion.images_test.shape[0]
+    @staticmethod
+    def _exigir_indice(indice: int, n: int) -> int:
         if indice < 0 or indice >= n:
-            raise IndexError(f"La prueba {indice} no existe. Hay {n} fotografías de test.")
+            raise IndexError(f"La prueba {indice} no existe. Hay {n} fotografías de TEST.")
+        return indice

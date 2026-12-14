@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from sklearn.datasets import fetch_lfw_people
 
-from src.config import DIR_CACHE
+from src.config import DIR_CACHE, LFW_MAX_IDENTIDADES, LFW_MIN_FOTOS, LFW_RESIZE
 from src.datos.base import CargadorRostros, validar_conjunto
 from src.modelos import ConjuntoRostros
 
@@ -17,8 +17,8 @@ class CargadorLFW(CargadorRostros):
 
     def cargar(self) -> ConjuntoRostros:
         rostros = fetch_lfw_people(
-            min_faces_per_person=20,
-            resize=0.5,
+            min_faces_per_person=LFW_MIN_FOTOS,
+            resize=LFW_RESIZE,
             data_home=str(DIR_CACHE),
             download_if_missing=True,
         )
@@ -31,7 +31,7 @@ class CargadorLFW(CargadorRostros):
         identidades, cantidades = np.unique(y, return_counts=True)
         
         orden = np.argsort(-cantidades, kind="stable")
-        seleccionadas = identidades[orden[:50]]
+        seleccionadas = identidades[orden[:LFW_MAX_IDENTIDADES]]
         
         #Filtrar fotografias y Etiquetas
         mascara = np.isin(y, seleccionadas)

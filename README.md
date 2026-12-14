@@ -1,33 +1,27 @@
-# Laboratorio: Ensambles y Validación
-Pipeline académico para comparar **Random Forest**, **AdaBoost** y **Gradient Boosting** con embeddings **PCA**, **LDA** y **Fisherfaces**, sobre **Olivetti** y **LFW**.
+# Laboratorio 03: Ensambles y validación
 
-La pregunta de trabajo es si una fotografía nueva corresponde a una identidad ya conocida y cuánto se gana en macro-F1 al explorar más configuraciones de hiperpárametros. Se compara `GridSearchCV` con `RandomizedSearchCV` en calidad predictiva y tiempo de búsqueda.
+Pipeline académico que compara **Random Forest**, **AdaBoost** y **Gradient Boosting** sobre embeddings **PCA**, **LDA** y **Fisherfaces**, en las bases **Olivetti** y **LFW**. También compara `GridSearchCV` (12 candidatos) con `RandomizedSearchCV` (6 candidatos) en macro-F1 y en tiempo.
+
+Pregunta de trabajo: dada una fotografía nueva de una persona conocida, ¿qué combinación de representación y ensamble reconoce mejor su identidad? ¿Cuánto se gana al explorar todos los candidatos frente a explorar solo la mitad?
 
 ## Requisitos
 
-- [Conda](https://docs.conda.io/) (Miniconda o Anaconda)
-- Uso académico de Olivetti y LFW, con atribución a scikit-learn y a las fuentes originales de las fotografías
+- [Conda](https://docs.conda.io/) (Miniconda o Anaconda).
+- Conexión a internet en la primera ejecución, para descargar Olivetti y LFW en `data/cache/`.
+- Uso académico de Olivetti y LFW, citando a scikit-learn y a las fuentes originales de las fotografías.
 
-## Entorno conda
+## Instalación
 
-No use `pip install` ni `requirements.txt`. El entorno oficial es `environment.yml`.
+El entorno oficial es `environment.yml`. No use `pip install` ni `requirements.txt`.
 
 ```bash
 conda env create -f environment.yml
 conda activate lab-ensambles-faciales
 ```
 
-Para recrearlo:
+Para recrearlo: `conda env update -f environment.yml --prune`.
 
-```bash
-conda env update -f environment.yml --prune
-```
-
-Los valores por defecto (semilla 42, 25 % de prueba, caché en `data/cache`) alcanzan para ejecutar el laboratorio. Si quiere cambiarlos:
-
-```bash
-cp .env.example .env
-```
+Los valores por defecto (semilla 42, 25 % de TEST, caché en `data/cache`) bastan para ejecutar el laboratorio. Para cambiarlos: `cp .env.example .env` y edite el archivo.
 
 ## Cómo ejecutar
 
@@ -36,92 +30,109 @@ Desde la raíz del repositorio, con el entorno activado:
 ```bash
 python main.py olivetti       # 18 búsquedas sobre Olivetti
 python main.py lfw            # 18 búsquedas sobre LFW
-python main.py experimentos   # Olivetti y LFW
-streamlit run app.py          # Reconocimiento sobre fotos de prueba
+python main.py experimentos   # ambas bases (36 búsquedas)
+python main.py resumen        # imprime la tabla y la comparación Grid vs Random ya guardadas
+python main.py figuras        # regenera las figuras desde los CSV guardados, sin entrenar
+streamlit run app.py          # interfaz web (requiere haber ejecutado main.py)
+pytest                        # pruebas unitarias y de integración (~2 min, datos sintéticos)
 ```
 
-El flujo de ensambles y búsquedas está en desarrollo; los comandos anteriores indican el uso previsto una vez completada la implementación.
+Al cargar, la salida esperada es:
 
-La primera ejecucción descarga las bases en `data/cache/`. TRAIN aprende la transformación y el clasificador dentro de cada fold. TEST solo se utiliza para evaluar los pipelines ya ajustados.
-
-Salida esperada al cargar Olivetti: `X (400, 4096)`, train `(300, 4096)`, test `(100, 4096)`.
-En LFW: `X (2773, 2914)` con 50 identidades (mínimo 20 fotos por identidad). La primera ejecución descarga LFW en `data/cache/`.
-
-## Qué está implementado
-
-| Módulo | Estado | Qué hace |
-| --- | --- | --- |
-| `src/datos/olivetti.py` | Listo | 400 fotos, 40 identidades, 64×64 |
-| `src/datos/lfw.py` | Listo | Hasta 50 identidades con al menos 20 fotos |
-| `src/datos/division.py` | Por ampliar | Split estratificado, índices disjuntos y tres folds |
-| `src/embeddings/pca.py` | Por adaptar | PCA de 20 componentes |
-| `src/embeddings/lda.py` | Por adaptar | LDA con `solver="svd"`; `d = min(20, C - 1)` |
-| `src/embeddings/fisherfaces.py` | Por adaptar | PCA de 100 componentes seguido de LDA |
-| `src/clasificadores/` | Pendiente | Random Forest, AdaBoost y GradientBoosting |
-| `src/pipeline.py` | Por adaptar | Pipeline de embedding y ensamble; búsqueda con CV | 
-| `src/evaluacion/` | Por ampliar | Accuracy, macro-F1, confusión, tiempos de búsqueda y predicción |
-| `src/interfaz/` y `app.py` | Por adaptar | Foto de prueba de Olivetti o LFW, acierto y probabilidad |
+- Olivetti: `TRAIN=300, TEST=100, C=40`.
+- LFW: `TRAIN=2079, TEST=694, C=50` (fotos de 62×47 píxeles).
 
 ## Protocolo
 
-- Semilla `42` y `test_size=0.25`, con `stratify=y`.
-- Validación cruzada con `StratifiedKFold(3, shuffle=True, random_state=42)`. Se reutilizan los mismos índices de TRAIN, TEST y folds en cada base.
-- Dimensiones fijas: PCA de 20 componentes (`svd_solver="full"`), LDA de `min(20, C - 1)` componentes y Fisherfaces con PCA de 100 componentes.
-- La búsqueda recibe los píxeles de TRAIN. El `Pipeline` ajusta el embedding y el clasificador dentro de cada fold.
-- `GridSearchCV` evalúa las 12 combinaciones de cada espacio; `RandomizedSearchCV` evalúa 6 del mismo espacio (`n_iter=6`, `random_state=42`).
-- Ambas búsquedas usan `n_jobs=1`, `error_score="raise"`, `return_train_score=True`, macro-F1 y accuracy como métricas y `refit="fi_macro"`.
-- Se elige la configuración por macro-F1 medio de CV y se reajusta con todo TRAIN. Se finalizan las búsquedas antes de evaluar TEST; este no se utiliza para seleccionar hiperparámetros. 
+1. **Split fijo.** 75 % TRAIN y 25 % TEST, estratificado por identidad con semilla 42. Se usan los mismos índices para los 18 pipelines de una base.
+2. **Validación cruzada.** `StratifiedKFold(3, shuffle=True, random_state=42)` dentro de TRAIN. Se usan los mismos tres folds para todas las búsquedas.
+3. **Pipeline sin fuga.** La búsqueda recibe los píxeles de TRAIN. `Pipeline([("embedding", T), ("clasificador", f)])` vuelve a aprender la representación y el ensamble en cada fold.
+4. **Representaciones fijas:**
+   - PCA con 20 componentes (`svd_solver="full"`).
+   - LDA con `min(20, C − 1)` componentes (`solver="svd"`).
+   - Fisherfaces: PCA(100) seguido de LDA(`min(20, C − 1)`).
+5. **Búsquedas:**
+   - Métricas: macro-F1 y accuracy, con `refit="f1_macro"`.
+   - Parámetros comunes: `n_jobs=1`, `error_score="raise"` y `return_train_score=True`.
+   - Random usa `n_iter=6` y `random_state=42`, sobre el mismo espacio de 12 candidatos.
+6. **TEST al final.** TEST se consulta solo cuando terminaron las 18 búsquedas de la base, y nunca se usa para seleccionar.
 
-
-## Ensambles
-
-| Modelo | Espacio de Búsqueda | Parámetros FIjos |
+| Ensamble | Espacio de búsqueda (12 candidatos) | Parámetros fijos |
 | --- | --- | --- |
-| Random Forest | `n_estimators`: 100, 200; `max_depth`: 10, 20, None; `min_samples_leaf`: 1,2 | `bootstrap=True`, `max_features="sqrt"`, `random_state=42`, `n_jobs=1` |
-| AdaBoost |  `n_estimators`: 100, 200; `learning_rate`: 0.05, 0.1, 1.0; `estimator__max_depth`: 1, 2 | Árbol de decisión como estimador base; `random_state=42` en ambos |
-| Gradient  | `n_estimators`: 50, 100; `learning_rate`: 0.05, 0.1; `max_depth`: 1, 2, 3 | `loss="log_loss"`, `subsample=1.0`, `random_state=42` |
+| Random Forest | `n_estimators`: 100, 200 · `max_depth`: 10, 20, None · `min_samples_leaf`: 1, 2 | `bootstrap=True`, `max_features="sqrt"`, `random_state=42` |
+| AdaBoost | `n_estimators`: 100, 200 · `learning_rate`: 0.05, 0.1, 1.0 · `estimator__max_depth`: 1, 2 | `DecisionTreeClassifier(random_state=42)`, `random_state=42` |
+| Gradient Boosting | `n_estimators`: 50, 100 · `learning_rate`: 0.05, 0.1 · `max_depth`: 1, 2, 3 | `loss="log_loss"`, `subsample=1.0`, `random_state=42` |
 
-Cada embedding se evalúa con los tres ensambles y las dos búsquedas: 18 búsquedas por base, 36 en total. Cada base requiere 486 ajustes de CV y 18 reajustes finales.
+Presupuesto por base: 486 ajustes de CV más 18 reajustes, es decir, 504 ajustes de pipelines.
 
-## Resultados
-Se conservarán los `cv_results` completos, matrices de confusión, errores por identidad, índices de las particiones y folds, semillas, versiones de software y características del equipo. Los pipelines entrenados se guardarán en `data/modelos/`, los CSV en `data/resultados/` y las figuras en `figuras/`.
+## Resultados que se guardan
 
-## Interfaz
+| Ruta | Contenido |
+| --- | --- |
+| `data/resultados/resumen_busquedas.csv` | Una fila por base × embedding × ensamble × búsqueda (ambas bases). Incluye: macro-F1 CV ± DE, accuracy CV, macro-F1 y accuracy de TEST, errores, tiempo de búsqueda y de predicción, candidatos, ajustes y mejores hiperparámetros |
+| `data/resultados/comparacion_grid_random.csv` | Ganancia de macro-F1 de Grid sobre Random, ahorro de tiempo (s y %) y si Random encontró el mismo óptimo |
+| `data/resultados/<base>/cv_results/*.csv` | `cv_results_` completos de cada búsqueda, con los candidatos que evaluó Random |
+| `data/resultados/<base>/confusion/*.csv` | Matriz de confusión en TEST |
+| `data/resultados/<base>/errores/*.csv` | Aciertos, errores, precisión, recall y F1 por identidad, y con quién se confunde más |
+| `data/resultados/<base>/particion.json` | Semilla, índices TRAIN/TEST, índices de los 3 folds y nombres de las identidades |
+| `data/resultados/<base>/entorno.json` | Equipo (CPU, núcleos, memoria), versiones de Python y paquetes, protocolo y duración |
+| `data/modelos/<base>/*.joblib` | Pipeline ganador reajustado con todo TRAIN, junto con sus metadatos |
+| `figuras/<base>/*.png` | Macro-F1 y tiempo de Grid frente a Random, y la confusión del mejor pipeline según CV |
 
-`streamlit run app.py` permitirá elegir Olivetti o LFW, PCA, LDA o Fisherfaces, el ensamble y una fotografía del conjunto de prueba. La pantalla mostrará la foto, la identidad real, la identidad predicha, el acierto o error y las probabilidades por clase. El pipeline se carga ya entrenado, no se reajusta al predecir.
+## Interfaz web
 
-No cargue fotografías personales. Los rostros son datos biométricos.
+`streamlit run app.py` permite:
 
-## Diseño en breve
+- Elegir Olivetti o LFW, la representación, el ensamble y la estrategia de búsqueda.
+- Elegir una fotografía de TEST, con un filtro para ver todas, solo los aciertos o solo los errores.
 
-`PipelineExperimentos` coordina:
+La pantalla muestra:
 
-1. `CargadorOlivetti` o `CargadorLFW`.
-2. `DivisorEstratificado`, con los mismos índices de partición y CV para todas las búsquedas de una base.
-3. `FabricaExtractores` y `FabricaClasificadores`, que constuyen el pipeline sin ajustar.
-4. `GridSearchCV` y `RandomizedSearchCV`, que seleccionan y reajustan el mejor pipeline según macro-F1.
-5. `Evaluador` y `Visualizador`, que registran las métricas, tiempos y figuras sin volver a ajustar los modelos.
-6. `ServicioReconocimiento`, que lee el pipeline entrenado y clasifica las fotos de prueba.
+- La foto, la identidad real, la identidad predicha y si es acierto o error.
+- Las probabilidades de todas las identidades.
+- Las métricas del pipeline.
 
-## Ética
+El pipeline se carga ya entrenado desde `data/modelos/` y nunca se reajusta. Si falta, la interfaz indica qué comando ejecutar. La pestaña *Resultados de la base* muestra la tabla de las 18 búsquedas y las figuras.
 
-- El análisis es académico y no justifica vigilancia ni un rendimiento en poblaciones nuevas.
-- Use Olivetti y LFW respetando sus condiciones y cite las fuentes.
-- No incorpore fotografías personales sin autorización ni infiera atributos sensibles.
-- Un acierto en este conjunto de prueba no demuestra que el sistema reconozca a otras personas.
+Qué significa la probabilidad en cada ensamble:
+
+- **Random Forest:** promedio de las probabilidades de los árboles.
+- **Gradient Boosting:** softmax de las puntuaciones de cada identidad.
+- **AdaBoost (SAMME):** votos ponderados normalizados. No es una probabilidad calibrada.
+
+## Pruebas
+
+`pytest` ejecuta el protocolo completo (18 búsquedas) sobre una base sintética pequeña. Comprueba que:
+
+- TRAIN, TEST y los folds son disjuntos, estratificados y reproducibles.
+- Cada espacio tiene 12 candidatos y Random toma 6 de ellos.
+- Grid iguala o supera el mejor CV de Random.
+- Todos los artefactos se guardan, incluidos los índices y el entorno.
+- Los `.joblib` predicen el mismo macro-F1 de TEST que el resumen, sin modificarse.
+- La interfaz no entrena modelos faltantes y la página se renderiza sin errores.
 
 ## Estructura del repositorio
 
 ```
-main.py                 Experimentos, tabla y figuras
-app.py                  Interfaz Streamlit
-environment.yml         Entorno conda
-src/pipeline.py         PipelineExperimentos
-src/datos/              Olivetti y LFW
-src/embeddings/         PCA, LDA y Fisherfaces
-src/clasificadores/     Ensambles (pendientes)
-src/evaluacion/         Métricas y figuras
-src/interfaz/           Predicción sobre el conjunto de prueba
-data/                   Caché, modelos y CSV (generados)
-figuras/                Comparaciones y confusiones
+main.py                         Experimentos y resumen por consola
+app.py                          Interfaz Streamlit
+environment.yml                 Entorno conda (versiones fijadas)
+src/config.py                   Rutas, semillas y protocolo
+src/pipeline.py                 PipelineExperimentos: split → búsquedas → TEST → persistencia
+src/datos/                      Olivetti, LFW y división estratificada
+src/embeddings/fabrica.py       PCA, LDA y Fisherfaces
+src/clasificadores/fabrica.py   Random Forest, AdaBoost y Gradient Boosting
+src/optimizacion/               Espacios y GridSearchCV / RandomizedSearchCV
+src/evaluacion/                 Métricas, persistencia y figuras
+src/interfaz/servicio.py        Predicción con pipelines guardados
+tests/                          Pruebas unitarias y de integración
+data/                           Caché, modelos y resultados (generados)
+figuras/                        Figuras (generadas)
 ```
+
+## Ética
+
+- El análisis es académico y no justifica vigilancia ni garantiza rendimiento en poblaciones nuevas.
+- Use Olivetti y LFW respetando sus condiciones y cite las fuentes.
+- No cargue fotografías personales sin autorización, ni infiera atributos sensibles. Los rostros son datos biométricos.
+- Un acierto en este conjunto de prueba no demuestra que el sistema reconozca a otras personas.

@@ -43,17 +43,22 @@ class ResultadoExperimento:
     """Una fila por dataset, embedding, ensamble y búsqueda."""
 
     dataset: str
+    n_clases: int
     embedding: str
     algoritmo: str
     busqueda: str
     d: int
     mejores_parametros: dict
     n_candidatos: int
+    n_ajustes_cv: int
+    n_reajustes: int
     f1_cv: float
     de_cv: float
     accuracy_cv: float
+    f1_train_cv: float
     accuracy_test: float
     f1_test: float
+    errores_test: int
     tiempo_busqueda_s: float
     tiempo_prediccion_s: float
 
@@ -81,5 +86,5 @@ class Prediccion:
     nombre_predicho: str
     probabilidad: float
     acierto: bool
-    top: list[tuple[str, float]] = field(default_factory=list)
+    probabilidades: list[tuple[str, float]] = field(default_factory=list)
     nota_probabilidad: str = ""

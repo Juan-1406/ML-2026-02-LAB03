@@ -1,4 +1,4 @@
-"""Figuras del experimento: curva PCA, eigenfaces, confusión y mapas 2D."""
+"""Figuras para el informe: Grid frente a Random y la confusión del mejor pipeline."""
 
 from __future__ import annotations
 
@@ -9,159 +9,128 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from sklearn.decomposition import PCA
-from sklearn.manifold import TSNE
+import pandas as pd
 
-from src.config import (
-    DIMENSIONES,
-    DIR_FIGURAS,
-    RANDOM_STATE,
-    TSNE_PERPLEXITY,
-    UMAP_MIN_DIST,
-    UMAP_N_NEIGHBORS,
-)
+from src.config import (DIR_FIGURAS, EMBEDDINGS, ENSAMBLES, NOMBRES_DATASETS,
+                        NOMBRES_EMBEDDINGS, NOMBRES_ENSAMBLES)
+
+# Paleta categórica validada (slots 1 y 2): una identidad fija por estrategia.
+COLORES = {"grid": "#257de0", "random": "#f47230"}
+ETIQUETAS = {"grid": "GridSearchCV (12)", "random": "RandomizedSearchCV (6)"}
+TEXTO = "#191919"
+TEXTO_SECUNDARIO = "#666666"
+GRILLA = "#e6e6e6"
 
 
 class Visualizador:
-    """Guarda la evidencia gráfica de TRAIN y de la evaluación en TEST."""
+    """Guarda las figuras de una base en ``figuras/<base>/``."""
 
     def __init__(self, directorio: Path = DIR_FIGURAS) -> None:
-        self.directorio = directorio
-        self.directorio.mkdir(parents=True, exist_ok=True)
+        self.directorio = Path(directorio)
 
-    def curva_pca(self, X_train: np.ndarray, dataset: str) -> Path:
-        """Varianza acumulada de un PCA ajustado solo con TRAIN."""
-        n_max = min(X_train.shape[0] - 1, X_train.shape[1], 120)
-        modelo = PCA(n_components=n_max, svd_solver="full", random_state=RANDOM_STATE)
-        modelo.fit(X_train)
-        curva = np.cumsum(modelo.explained_variance_ratio_)
-        ejes = np.arange(1, n_max + 1)
+    def generar(self, dataset: str, resumen: pd.DataFrame,
+                matriz: np.ndarray, titulo_confusion: str) -> list[Path]:
+        return [
+            self.f1_grid_random(dataset, resumen),
+            self.tiempo_grid_random(dataset, resumen),
+            self.confusion(dataset, matriz, titulo_confusion),
+        ]
 
-        fig, ax = plt.subplots(figsize=(7.2, 4.2))
-        ax.plot(ejes, curva, color="#0076BA", linewidth=1.8)
-        for d in DIMENSIONES:
-            if d <= n_max:
-                ax.scatter([d], [curva[d - 1]], color="#B51700", zorder=3)
-                ax.annotate(
-                    f"d={d}\n{curva[d - 1]:.0%}",
-                    (d, curva[d - 1]),
-                    textcoords="offset points",
-                    xytext=(8, 8),
-                    fontsize=8,
-                )
-        ax.set_xlabel("Componentes conservadas (d)")
-        ax.set_ylabel("Varianza acumulada")
-        ax.set_ylim(0, 1.02)
-        ax.set_title(f"PCA en TRAIN · {dataset}")
-        ax.grid(True, axis="y", alpha=0.3)
-        fig.tight_layout()
-        return self._guardar(fig, f"curva_pca_{dataset}.png")
+    def desde_disco(self, dataset: str, almacen) -> list[Path]:
+        """Regenera las figuras desde los CSV guardados, sin entrenar ni predecir."""
+        resumen = almacen.leer_resumen(dataset)
+        if resumen is None:
+            return []
+        mejor = resumen.sort_values(["f1_cv", "busqueda"], ascending=[False, True]).iloc[0]
+        nombre = f"{mejor['embedding']}_{mejor['algoritmo']}_{mejor['busqueda']}"
+        matriz = pd.read_csv(almacen.dir_base(dataset) / "confusion" / f"{nombre}.csv", index_col=0).values
+        return self.generar(dataset, resumen, matriz, titulo_confusion(mejor))
 
-    def eigenfaces(
-        self,
-        media: np.ndarray,
-        componentes: np.ndarray,
-        dataset: str,
-        cantidad: int = 11,
-    ) -> Path:
-        """Rostro medio y las primeras componentes reordenadas a H×W."""
-        cantidad = min(cantidad, componentes.shape[0])
-        fig, ejes = plt.subplots(3, 4, figsize=(8, 6.2))
-        celdas = list(ejes.ravel())
-        self._pintar_rostro(celdas[0], media, "media TRAIN")
-        for i in range(cantidad):
-            self._pintar_rostro(celdas[i + 1], componentes[i], f"PC{i + 1}")
-        for ax in celdas[cantidad + 1 :]:
-            ax.axis("off")
-        fig.suptitle(f"Eigenfaces · {dataset}", fontsize=12)
-        fig.tight_layout()
-        return self._guardar(fig, f"eigenfaces_{dataset}.png")
+    def f1_grid_random(self, dataset: str, resumen: pd.DataFrame) -> Path:
+        """Macro-F1 de CV (± DE) y de TEST por combinación, Grid frente a Random."""
+        fig, ejes = plt.subplots(1, 2, figsize=(12, 4.6), sharey=True)
+        for ax, (columna, error, titulo) in zip(ejes, [
+            ("f1_cv", "de_cv", "Macro-F1 en validación cruzada (media ± DE)"),
+            ("f1_test", None, "Macro-F1 en TEST"),
+        ]):
+            self._barras(ax, resumen, columna, error)
+            ax.set_title(titulo, fontsize=10, color=TEXTO, loc="left")
+        ejes[0].set_ylabel("Macro-F1", color=TEXTO_SECUNDARIO)
+        ejes[0].set_ylim(0, 1.05)
+        self._leyenda(fig)
+        fig.suptitle(f"{NOMBRES_DATASETS.get(dataset, dataset)} · calidad por embedding y ensamble",
+                     fontsize=12, color=TEXTO, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0, 1, 0.93))
+        return self._guardar(fig, dataset, "f1_grid_vs_random.png")
 
-    def confusion(
-        self,
-        matriz: np.ndarray,
-        dataset: str,
-        embedding: str,
-        modelo: str,
-        d: int,
-    ) -> Path:
-        fig, ax = plt.subplots(figsize=(7.2, 6.2))
+    def tiempo_grid_random(self, dataset: str, resumen: pd.DataFrame) -> Path:
+        fig, ax = plt.subplots(figsize=(8, 4.6))
+        self._barras(ax, resumen, "tiempo_busqueda_s", None, formato="{:.0f}")
+        ax.set_ylabel("Tiempo total de búsqueda (s)", color=TEXTO_SECUNDARIO)
+        self._leyenda(fig)
+        fig.suptitle(f"{NOMBRES_DATASETS.get(dataset, dataset)} · costo de cada búsqueda",
+                     fontsize=12, color=TEXTO, x=0.01, ha="left")
+        fig.tight_layout(rect=(0, 0, 1, 0.92))
+        return self._guardar(fig, dataset, "tiempo_grid_vs_random.png")
+
+    def confusion(self, dataset: str, matriz: np.ndarray, titulo: str) -> Path:
+        fig, ax = plt.subplots(figsize=(7, 6.2))
         imagen = ax.imshow(matriz, cmap="Blues")
-        ax.set_xlabel("Identidad predicha")
-        ax.set_ylabel("Identidad real")
-        ax.set_title(f"Confusión · {dataset} · {embedding} d={d} · {modelo}")
-        fig.colorbar(imagen, ax=ax, fraction=0.046)
+        ax.set_xlabel("Identidad predicha", color=TEXTO_SECUNDARIO)
+        ax.set_ylabel("Identidad real", color=TEXTO_SECUNDARIO)
+        ax.set_title(titulo, fontsize=10, color=TEXTO, loc="left")
+        fig.colorbar(imagen, ax=ax, fraction=0.046, label="Fotografías de TEST")
         fig.tight_layout()
-        nombre = f"confusion_{dataset}_{embedding}_{modelo}_d{d}.png"
-        return self._guardar(fig, nombre)
+        return self._guardar(fig, dataset, "confusion_mejor_pipeline.png")
 
-    def mapa(
-        self,
-        Z: np.ndarray,
-        y: np.ndarray,
-        metodo: str,
-        dataset: str,
-        embedding: str,
-        d: int,
-    ) -> Path:
-        """Mapa 2D exploratorio de Z_train. No se usa para calcular accuracy."""
-        coordenadas, detalle = self._proyectar_2d(Z, metodo)
-        fig, ax = plt.subplots(figsize=(7.2, 5.6))
-        dispersion = ax.scatter(
-            coordenadas[:, 0],
-            coordenadas[:, 1],
-            c=y,
-            cmap="hsv",
-            s=16,
-            alpha=0.9,
-        )
-        ax.set_xlabel("Eje 1")
-        ax.set_ylabel("Eje 2")
-        ax.set_title(f"{metodo.upper()} · {dataset} · {embedding} d={d}\n{detalle}")
-        fig.colorbar(dispersion, ax=ax, fraction=0.046, label="Identidad")
-        fig.tight_layout()
-        nombre = f"{metodo}_{dataset}_{embedding}_d{d}.png"
-        return self._guardar(fig, nombre)
-
-    def _proyectar_2d(self, Z: np.ndarray, metodo: str) -> tuple[np.ndarray, str]:
-        n = Z.shape[0]
-        if metodo == "tsne":
-            perplexity = min(TSNE_PERPLEXITY, max(5.0, (n - 1) / 3))
-            modelo = TSNE(
-                n_components=2,
-                perplexity=perplexity,
-                init="pca",
-                learning_rate="auto",
-                random_state=RANDOM_STATE,
-            )
-            detalle = f"perplexity={perplexity:.0f}, random_state={RANDOM_STATE}"
-            return modelo.fit_transform(Z), detalle
-        if metodo == "umap":
-            import umap
-
-            n_neighbors = min(UMAP_N_NEIGHBORS, n - 1)
-            modelo = umap.UMAP(
-                n_components=2,
-                n_neighbors=n_neighbors,
-                min_dist=UMAP_MIN_DIST,
-                random_state=RANDOM_STATE,
-                n_jobs=1,
-            )
-            detalle = (
-                f"n_neighbors={n_neighbors}, min_dist={UMAP_MIN_DIST}, "
-                f"random_state={RANDOM_STATE}"
-            )
-            return modelo.fit_transform(Z), detalle
-        raise ValueError(f"Método de mapa desconocido: {metodo}")
+    # ---------- utilidades ----------
+    def _barras(self, ax, resumen: pd.DataFrame, columna: str, error: str | None,
+                formato: str = "{:.2f}") -> None:
+        combinaciones = [(e, a) for e in EMBEDDINGS for a in ENSAMBLES]
+        x = np.arange(len(combinaciones))
+        ancho = 0.38
+        for k, estrategia in enumerate(("grid", "random")):
+            datos = resumen[resumen["busqueda"] == estrategia].set_index(["embedding", "algoritmo"])
+            valores = [datos.loc[c, columna] if c in datos.index else np.nan for c in combinaciones]
+            errores = ([datos.loc[c, error] if c in datos.index else 0 for c in combinaciones]
+                       if error else None)
+            posiciones = x + (k - 0.5) * ancho
+            barras = ax.bar(posiciones, valores, width=ancho - 0.04, color=COLORES[estrategia],
+                            yerr=errores, error_kw={"ecolor": TEXTO_SECUNDARIO, "elinewidth": 1, "capsize": 2},
+                            zorder=2)
+            ax.bar_label(barras, labels=[formato.format(v) if np.isfinite(v) else "" for v in valores],
+                         fontsize=6.5, color=TEXTO_SECUNDARIO, padding=2)
+        ax.set_xticks(x, [_corto(a) for _, a in combinaciones], fontsize=8)
+        for i in (3, 6):
+            ax.axvline(i - 0.5, color=GRILLA, linewidth=1, zorder=1)
+        for k, embedding in enumerate(EMBEDDINGS):
+            ax.text(3 * k + 1, -0.13, NOMBRES_EMBEDDINGS[embedding], transform=ax.get_xaxis_transform(),
+                    ha="center", va="top", fontsize=9, color=TEXTO)
+        ax.grid(True, axis="y", color=GRILLA, linewidth=0.8, zorder=0)
+        for lado in ("top", "right"):
+            ax.spines[lado].set_visible(False)
+        ax.tick_params(colors=TEXTO_SECUNDARIO)
 
     @staticmethod
-    def _pintar_rostro(ax: plt.Axes, imagen: np.ndarray, titulo: str) -> None:
-        ax.imshow(imagen, cmap="gray")
-        ax.set_title(titulo, fontsize=8)
-        ax.axis("off")
+    def _leyenda(fig) -> None:
+        manejadores = [plt.Rectangle((0, 0), 1, 1, color=COLORES[e]) for e in ("grid", "random")]
+        fig.legend(manejadores, [ETIQUETAS[e] for e in ("grid", "random")], loc="upper right",
+                   ncol=2, frameon=False, fontsize=9)
 
-    def _guardar(self, fig: plt.Figure, nombre: str) -> Path:
-        ruta = self.directorio / nombre
-        fig.savefig(ruta, dpi=120)
+    def _guardar(self, fig, dataset: str, nombre: str) -> Path:
+        ruta = self.directorio / dataset / nombre
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(ruta, dpi=150)
         plt.close(fig)
         return ruta
+
+
+def titulo_confusion(mejor) -> str:
+    from src.config import NOMBRES_ESTRATEGIAS
+    return (f"Confusión en TEST · {NOMBRES_EMBEDDINGS[mejor['embedding']]} + "
+            f"{NOMBRES_ENSAMBLES[mejor['algoritmo']]} ({NOMBRES_ESTRATEGIAS[mejor['busqueda']]})\n"
+            f"mejor macro-F1 de CV = {mejor['f1_cv']:.3f}; macro-F1 TEST = {mejor['f1_test']:.3f}")
+
+
+def _corto(algoritmo: str) -> str:
+    return {"rf": "RF", "ada": "AdaBoost", "gb": "GB"}.get(algoritmo, NOMBRES_ENSAMBLES.get(algoritmo, algoritmo))
