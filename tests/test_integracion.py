@@ -15,7 +15,7 @@ from sklearn.metrics import f1_score
 
 from src.config import CV_FOLDS, EMBEDDINGS, ENSAMBLES, ESTRATEGIAS_BUSQUEDA, GRID_CANDIDATES, RANDOM_SEARCH_ITERATIONS
 from src.datos.division import DivisorEstratificado
-from src.evaluacion.persistencia import nombre_busqueda
+from src.evaluacion.persistencia import comparar_grid_random, nombre_busqueda
 from src.optimizacion import OptimizadorHiperparametros
 from tests.conftest import CargadorSintetico, fabrica_pequena
 
@@ -66,9 +66,32 @@ def test_comparacion_grid_random(ejecucion):
     tabla = pd.read_csv(ejecucion["almacen"].ruta_comparacion(BASE))
     assert len(tabla) == 9
     assert (tabla.ganancia_f1_cv >= -1e-12).all()
-    assert {"ahorro_tiempo_s", "ahorro_tiempo_pct", "random_encontro_optimo"} <= set(tabla.columns)
-    # El consolidado de todas las bases también se escribe.
+    assert {"ahorro_tiempo_s", "ahorro_tiempo_pct", "mismos_hiperparametros","random_encontro_optimo"} <= set(tabla.columns)
+
+    np.testing.assert_array_equal(tabla["random_encontro_optimo"],
+                                  np.isclose(tabla["f1_cv_grid"], tabla["f1_cv_random"], rtol=0, atol= 1e-12))
+
+
+    np.testing.assert_array_equal(tabla["mismos_hiperparametros"],
+                                  tabla["mejores_hiperparametros"] == tabla["mejores_parametros_random"])
+    
     assert ejecucion["almacen"].ruta_comparacion().exists()
+
+
+@pytest.mark.parametrize("f1_random, esperado", [(0.8, True), (0.79, False)])
+def test_optimo_random_con_parametros_distintos(f1_random, esperado):
+
+    comun = dict(dataset="sintetico", embedding="pca", algoritmo="rf", de_cv=0.01, f1_test=0.75, accuracy_test=0.75)
+
+    resumen = pd.DataFrame([
+        dict(comun, busqueda="grid", f1_cv=0.8, tiempo_busqueda_s=2.0, n_candidatos=12, mejores_parametros='{"max_depth": 10}'),
+        dict(comun, busqueda="random", f1_cv=f1_random, tiempo_busqueda_s=1.0, n_candidatos=6, mejores_parametros='{"max_depth": 20}')
+    ])
+
+    fila = comparar_grid_random(resumen).iloc[0]
+
+    assert not bool(fila["mismos_hiperparametros"])
+    assert bool(fila["random_encontro_optimo"]) == esperado
 
 
 def test_particion_y_entorno_guardados(ejecucion, conjunto):

@@ -204,7 +204,8 @@ def comparar_grid_random(resumen: pd.DataFrame) -> pd.DataFrame:
     tabla["ganancia_f1_test"] = tabla["f1_test_grid"] - tabla["f1_test_random"]
     tabla["ahorro_tiempo_s"] = tabla["tiempo_busqueda_s_grid"] - tabla["tiempo_busqueda_s_random"]
     tabla["ahorro_tiempo_pct"] = 100 * tabla["ahorro_tiempo_s"] / tabla["tiempo_busqueda_s_grid"]
-    tabla["random_encontro_optimo"] = tabla["mejores_parametros_grid"] == tabla["mejores_parametros_random"]
+    tabla["mismos_hiperparametros"] = (tabla["mejores_parametros_grid"] == tabla["mejores_parametros_random"])
+    tabla["random_encontro_optimo"] = np.isclose(tabla["f1_cv_grid"], tabla["f1_cv_random"], rtol=0, atol=1e-12)
     return tabla
 
 

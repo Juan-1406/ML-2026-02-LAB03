@@ -1,7 +1,7 @@
 """Busqueda de hiperparametros utilizando solo TRAIN"""
 
 from __future__ import annotations
-from time import process_time
+from time import perf_counter
 import numpy as np
 
 from sklearn.base import clone
@@ -52,7 +52,7 @@ class OptimizadorHiperparametros:
         
         busqueda = self.crear(pipeline, algoritmo, estrategia)
         
-        inicio = process_time()
+        inicio = perf_counter()
         busqueda.fit(X_train, y_train)
-        segundos = process_time() - inicio
+        segundos = perf_counter() - inicio
         return busqueda, segundos

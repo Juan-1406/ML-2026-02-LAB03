@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from time import process_time
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -19,9 +19,9 @@ class Evaluador:
         check_is_fitted(pipeline)
         etiquetas = np.asarray(pipeline.classes_)
 
-        inicio = process_time()
+        inicio = perf_counter()
         predicciones = np.asarray(pipeline.predict(X_test))
-        segundos = process_time() - inicio
+        segundos = perf_counter() - inicio
 
         if predicciones.shape != y_test.shape:
             raise ValueError("Las predicciones no coinciden con las etiquetas TEST.")

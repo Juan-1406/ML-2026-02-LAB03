@@ -44,7 +44,7 @@ def imprimir_resumen(almacen: AlmacenResultados) -> None:
         comparacion = pd.read_csv(almacen.ruta_comparacion())
         print("\nGrid frente a Random:")
         print(comparacion[["dataset", "embedding", "algoritmo", "ganancia_f1_cv", "ganancia_f1_test",
-                           "ahorro_tiempo_s", "ahorro_tiempo_pct", "random_encontro_optimo"]].to_string(index=False))
+                           "ahorro_tiempo_s", "ahorro_tiempo_pct", "mismos_hiperparametros","random_encontro_optimo"]].to_string(index=False))
 
 
 def main(argv: list[str] | None = None) -> int:

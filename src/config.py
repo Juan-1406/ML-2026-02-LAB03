@@ -24,8 +24,8 @@ _cache = os.getenv("SKLEARN_DATA_HOME", "data/cache").strip() or "data/cache"
 DIR_CACHE = Path(_cache) if Path(_cache).is_absolute() else RAIZ / _cache
 
 # Protocolo del LAB03
-RANDOM_STATE = int(os.getenv("RANDOM_STATE", "42"))
-TEST_SIZE = float(os.getenv("TEST_SIZE", "0.25"))
+RANDOM_STATE = 42
+TEST_SIZE = 0.25
 CV_FOLDS = 3
 
 # LFW: como en el LAB02

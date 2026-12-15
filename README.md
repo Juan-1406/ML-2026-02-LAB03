@@ -21,7 +21,7 @@ conda activate lab-ensambles-faciales
 
 Para recrearlo: `conda env update -f environment.yml --prune`.
 
-Los valores por defecto (semilla 42, 25 % de TEST, caché en `data/cache`) bastan para ejecutar el laboratorio. Para cambiarlos: `cp .env.example .env` y edite el archivo.
+El protocolo experimental se fijo: semilla 42, 24 % de TEST y 3 folds. La cache se guarda por defecto en `data/cache`. Para cambiar unicamente la ruta de cache: `cp .env.example .env` y edite `SKLEARN_DATA_HOME`. 
 
 ## Cómo ejecutar
 
@@ -55,7 +55,8 @@ Al cargar, la salida esperada es:
    - Métricas: macro-F1 y accuracy, con `refit="f1_macro"`.
    - Parámetros comunes: `n_jobs=1`, `error_score="raise"` y `return_train_score=True`.
    - Random usa `n_iter=6` y `random_state=42`, sobre el mismo espacio de 12 candidatos.
-6. **TEST al final.** TEST se consulta solo cuando terminaron las 18 búsquedas de la base, y nunca se usa para seleccionar.
+6. **TEST al final:** TEST se consulta solo cuando terminaron las 18 búsquedas de la base, y nunca se usa para seleccionar.
+7. **Tiempos:** `perf_counter()` mide el tiempo real transcurrido de la búsqueda y de la predicción en TEST por separado.
 
 | Ensamble | Espacio de búsqueda (12 candidatos) | Parámetros fijos |
 | --- | --- | --- |
@@ -69,7 +70,7 @@ Presupuesto por base: 486 ajustes de CV más 18 reajustes, es decir, 504 ajustes
 
 | Ruta | Contenido |
 | --- | --- |
-| `data/resultados/resumen_busquedas.csv` | Una fila por base × embedding × ensamble × búsqueda (ambas bases). Incluye: macro-F1 CV ± DE, accuracy CV, macro-F1 y accuracy de TEST, errores, tiempo de búsqueda y de predicción, candidatos, ajustes y mejores hiperparámetros |
+| `data/resultados/comparacion_grid_random.csv` | Ganancia de macro-F1 de Grid sobre Random, ahorro de tiempo (s y %), si ambos eligieron los mismos hiperparámetros y si Random igualó el mejor macro-F1 de CV (tolerancia absoluta de `1e-12`) |
 | `data/resultados/comparacion_grid_random.csv` | Ganancia de macro-F1 de Grid sobre Random, ahorro de tiempo (s y %) y si Random encontró el mismo óptimo |
 | `data/resultados/<base>/cv_results/*.csv` | `cv_results_` completos de cada búsqueda, con los candidatos que evaluó Random |
 | `data/resultados/<base>/confusion/*.csv` | Matriz de confusión en TEST |

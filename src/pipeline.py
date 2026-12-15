@@ -24,7 +24,7 @@ from src.datos.olivetti import CargadorOlivetti
 from src.embeddings.fabrica import FabricaExtractores
 from src.evaluacion.metricas import Evaluador
 from src.evaluacion.persistencia import AlmacenResultados, nombre_busqueda
-from src.evaluacion.visualizacion import Visualizador, titulo_confusion
+from src.evaluacion.visualizacion import Visualizador
 from src.modelos import ConjuntoRostros, Particion, ResultadoExperimento
 from src.optimizacion import OptimizadorHiperparametros
 
@@ -86,9 +86,9 @@ class PipelineExperimentos:
         ganadores = self._entrenar(conjunto, particion, folds)
         resultados = self._evaluar(conjunto, particion, ganadores)
 
-        resumen = self.almacen.guardar_resumen(conjunto.nombre, resultados)
+        self.almacen.guardar_resumen(conjunto.nombre, resultados)
         self.almacen.guardar_entorno(conjunto.nombre, inicio, datetime.now())
-        self._figuras(conjunto, particion, resumen, ganadores)
+        self.visualizador.desde_disco(conjunto.nombre, self.almacen)
         print(f"Resultados en {self.almacen.dir_base(conjunto.nombre)}", flush=True)
         return resultados
 
@@ -157,12 +157,3 @@ class PipelineExperimentos:
                                          self.evaluador.errores_por_identidad(medicion, conjunto.nombres_identidades))
             print(f"  {nombre}: macro-F1 TEST={fila.f1_test:.4f}, accuracy={fila.accuracy_test:.4f}", flush=True)
         return resultados
-
-    def _figuras(self, conjunto, particion, resumen, ganadores) -> None:
-        """La confusión se muestra para el pipeline con mejor macro-F1 de CV (no de TEST)."""
-        orden = resumen.sort_values(["f1_cv", "busqueda"], ascending=[False, True])
-        mejor = orden.iloc[0]
-        ganador = next(g for g in ganadores if (g.embedding, g.algoritmo, g.estrategia)
-                       == (mejor["embedding"], mejor["algoritmo"], mejor["busqueda"]))
-        medicion = self.evaluador.evaluar(ganador.busqueda.best_estimator_, particion.X_test, particion.y_test)
-        self.visualizador.generar(conjunto.nombre, resumen, medicion.matriz, titulo_confusion(mejor))
