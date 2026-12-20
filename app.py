@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from threading import Lock
+from src.pipeline import PipelineExperimentos
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -34,6 +36,9 @@ TOP_GRAFICO = 10
 def obtener_servicio() -> ServicioReconocimiento:
     return ServicioReconocimiento()
 
+@st.cache_resource
+def bloqueo_entrenamiento():
+    return Lock()
 
 @st.cache_data(show_spinner=False)
 def predicciones_test(dataset: str, embedding: str, algoritmo: str, estrategia: str) -> list[bool]:
@@ -45,34 +50,74 @@ def predicciones_test(dataset: str, embedding: str, algoritmo: str, estrategia: 
 
 def main() -> None:
     servicio = obtener_servicio()
+
     st.title("Reconocimiento facial con embeddings y ensambles")
 
-    bases = servicio.bases_disponibles()
-    if not bases:
-        st.warning("Todavía no hay pipelines entrenados. Ejecute `python main.py experimentos` "
-                   "y vuelva a cargar esta página.")
-        st.stop()
+    bases = list(servicio.cargadores)
 
     with st.sidebar:
         st.header("Modelo")
-        dataset = st.radio("Base", bases, format_func=lambda d: NOMBRES_DATASETS.get(d, d), horizontal=True)
-        embedding = st.radio("Representación", EMBEDDINGS, format_func=NOMBRES_EMBEDDINGS.get)
-        algoritmo = st.radio("Ensamble", ENSAMBLES, format_func=NOMBRES_ENSAMBLES.get)
-        estrategia = st.radio("Búsqueda de hiperparámetros", ESTRATEGIAS_BUSQUEDA,
-                              format_func=NOMBRES_ESTRATEGIAS.get)
-        st.caption("El pipeline se carga ya ajustado con TRAIN; aquí solo se predice.")
 
-    if (embedding, algoritmo, estrategia) not in servicio.modelos_disponibles(dataset):
-        st.error(f"Falta el pipeline {embedding}_{algoritmo}_{estrategia} de "
-                 f"{NOMBRES_DATASETS.get(dataset, dataset)}. Ejecute `python main.py {dataset}`.")
-        st.stop()
+        dataset = st.radio(
+            "Base", bases,
+            format_func=lambda d: NOMBRES_DATASETS.get(d, d),
+            horizontal=True
+        )
+
+        embedding = st.radio(
+            "Representación", EMBEDDINGS,
+            format_func=NOMBRES_EMBEDDINGS.get
+        )
+
+        algoritmo = st.radio(
+            "Ensamble", ENSAMBLES,
+            format_func=NOMBRES_ENSAMBLES.get
+        )
+
+        estrategia = st.radio(
+            "Búsqueda de hiperparámetros",
+            ESTRATEGIAS_BUSQUEDA,
+            format_func=NOMBRES_ESTRATEGIAS.get
+        )
+
+    total_modelos = (
+        len(EMBEDDINGS)
+        * len(ENSAMBLES)
+        * len(ESTRATEGIAS_BUSQUEDA)
+    )
+
+    with bloqueo_entrenamiento():
+        if (
+            dataset not in servicio.bases_disponibles()
+            or len(servicio.modelos_disponibles(dataset)) != total_modelos
+            or servicio.resumen(dataset) is None
+        ):
+            with st.spinner(
+                f"Entrenando los modelos de {dataset}. "
+                "Esto puede tardar varios minutos..."
+            ):
+                pipeline = PipelineExperimentos(
+                    almacen=servicio.almacen
+                )
+                pipeline.ejecutar_cargador(
+                    servicio.cargadores[dataset]()
+                )
+                st.cache_data.clear()
 
     with st.spinner("Cargando fotografías de TEST..."):
         etiquetas = servicio.etiquetas_prueba(dataset)
 
-    pestana_reconocer, pestana_resultados = st.tabs(["Reconocer una foto de TEST", "Resultados de la base"])
+    pestana_reconocer, pestana_resultados = st.tabs([
+        "Reconocer una foto de TEST",
+        "Resultados de la base"
+    ])
+
     with pestana_reconocer:
-        reconocer(servicio, dataset, embedding, algoritmo, estrategia, etiquetas)
+        reconocer(
+            servicio, dataset, embedding,
+            algoritmo, estrategia, etiquetas
+        )
+
     with pestana_resultados:
         resultados(servicio, dataset)
 
@@ -171,9 +216,7 @@ def resultados(servicio: ServicioReconocimiento, dataset: str) -> None:
         return
     st.caption(f"{NOMBRES_DATASETS.get(dataset, dataset)}: C = {int(resumen['n_clases'].iloc[0])} identidades. "
                "La selección usa macro-F1 de CV; TEST solo evalúa.")
-    vista = resumen.assign(
-        embedding=resumen["embedding"].map(NOMBRES_EMBEDDINGS),
-        algoritmo=resumen["algoritmo"].map(NOMBRES_ENSAMBLES),
+    vista = resumen.assign( embedding=resumen["embedding"].map(NOMBRES_EMBEDDINGS), algoritmo=resumen["algoritmo"].map(NOMBRES_ENSAMBLES), 
         busqueda=resumen["busqueda"].map(NOMBRES_ESTRATEGIAS),
     )[["embedding", "algoritmo", "busqueda", "f1_cv", "de_cv", "f1_test", "accuracy_test",
        "tiempo_busqueda_s", "n_candidatos", "mejores_parametros"]]
